@@ -1,6 +1,7 @@
 # H3 LightX2V example workflows
 
 The `video_minimax_h3_*_lightx2v_turbo.json` files below are historical upstream ComfyUI editor examples. They are single-pass and do not represent the Media Console's worker pipeline. The console download links now point to `rtx5090_*_auto_two_pass.api.json` and `H3_two_pass_api_20261129.zip`, which show the current first pass -> learned latent upscale -> second pass -> RTX API graphs. Auto resolves to Sage or native; Sol remains explicit. The ZIP also contains the optional BasicScheduler second-pass graphs. Prompt, model, seed, duration and media are example values; a live console submission replaces them from its settings.
+The current exports use 8 first-pass steps and 3 second-pass steps for both sigma and BasicScheduler routes. Scheduler and denoise remain adjustable in the Media Console.
 
 Adapted upstream ComfyUI workflows from ModelTC/Minimax-H3-Turbo, revision 02e26d591f7a04d5d1a074c9566d5dd4f22f6225.
 Source: https://github.com/ModelTC/Minimax-H3-Turbo/tree/02e26d591f7a04d5d1a074c9566d5dd4f22f6225/example_workflows

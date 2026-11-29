@@ -72,7 +72,7 @@ def workflow_options(data):
         if not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f"{name} must be between {low} and {high}")
         return value
-    mode = number("second_pass_sigma", 2, 1, 7)
+    mode = number("second_pass_sigma", 1, 1, 7)
     second_schedule = str(data.get("second_pass_schedule") or "sigmas")
     if second_schedule not in ("sigmas", "basic"):
         raise ValueError("Second-pass schedule must be sigmas or basic")
@@ -107,7 +107,7 @@ def workflow_options(data):
         scheduler = str(data.get("second_pass_scheduler") or "linear_quadratic")
         if scheduler not in {"simple", "beta", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "linear_quadratic", "kl_optimal"}:
             raise ValueError("Unsupported second-pass scheduler")
-        steps = number("second_pass_steps", 8, 1, 1000)
+        steps = number("second_pass_steps", 3, 1, 1000)
         if not steps.is_integer():
             raise ValueError("Second-pass steps must be a whole number")
         result.update(second_pass_scheduler=scheduler, second_pass_steps=int(steps),

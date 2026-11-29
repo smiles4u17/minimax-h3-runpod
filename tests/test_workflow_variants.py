@@ -250,6 +250,21 @@ class VariantTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'second_pass_denoise'):
             self.build(second_pass_schedule='basic', second_pass_denoise=0)
 
+    def test_complete_eight_step_first_pass_defaults_to_three_refinement_steps(self):
+        for schedule in ('sigmas', 'basic'):
+            graph, meta = self.build('ref2v_20260920', turbo_enabled=False,
+                                     pass1_split_enabled=False, second_pass_schedule=schedule)
+            self.assertEqual(graph['124']['inputs']['steps'], 8)
+            self.assertEqual(graph['125']['inputs']['sigmas'], ['124', 0])
+            self.assertEqual(meta['first_pass_steps'], 8)
+            self.assertEqual(graph['9308']['inputs']['latent_image'], ['9304', 0])
+            if schedule == 'basic':
+                self.assertEqual(graph['9307']['inputs']['steps'], 3)
+                self.assertEqual(graph['9307']['inputs']['denoise'], .3)
+            else:
+                self.assertEqual(meta['second_pass_sigma'], 1)
+                self.assertEqual(len(graph['9307']['inputs']['sigmas'].split(',')), 4)
+
     def test_baked_model_refine_preserves_clean_first_pass_for_both_tabs(self):
         for variant in ('fflf_20260920', 'ref2v_20260920'):
             for choice in (1, 2, 3, 5):
