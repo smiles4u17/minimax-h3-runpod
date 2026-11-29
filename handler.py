@@ -264,8 +264,7 @@ def _sage_available() -> bool:
         return False
 
 
-def _attention_mode(requested: str, capability: tuple[int, int] | None,
-                    allow_sparse: bool = True) -> str:
+def _attention_mode(requested: str, capability: tuple[int, int] | None) -> str:
     configured = (requested or os.environ.get("ATTENTION_MODE", "auto")).lower()
     if configured not in {"auto", "sage", "native", "sla", "sol-attn", "vsa"}:
         raise InputError("attention must be auto, sage, native, sla, sol-attn, or vsa")
@@ -277,8 +276,6 @@ def _attention_mode(requested: str, capability: tuple[int, int] | None,
         return "sage"
     if configured in {"native", "sla", "sol-attn", "vsa"}:
         return configured
-    if allow_sparse and capability in SAGE_CAPABILITIES and _sparse_available():
-        return "sol-attn"
     return "sage" if capability in SAGE_CAPABILITIES and _sage_available() else "native"
 
 
@@ -478,8 +475,7 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
         if turbo_enabled or sampler != 'euler' or scheduler != 'simple' or steps != 8:
             raise InputError('PDD requires 8-step Euler/simple and separate Turbo disabled')
 
-    attention = _attention_mode(str(payload.get("attention") or ""), capability,
-                                allow_sparse=not _payload_bool(payload.get('pdd_enabled')))
+    attention = _attention_mode(str(payload.get("attention") or ""), capability)
     try:
         validate_attention({**payload, 'attention': attention, 'cache_enabled': False, 'model': effective_model,
                             'turbo_enabled': turbo_enabled, 'sampler': sampler, 'scheduler': scheduler, 'steps': steps},

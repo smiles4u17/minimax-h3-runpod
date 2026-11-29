@@ -12,7 +12,7 @@ class VariantTests(unittest.TestCase):
                 graph, meta = self.build('ref2v_20260920', latent_upscale=True,
                                          rtx_upscale=True, cache_enabled=True, attention='auto')
                 self.assertFalse(meta['cache_enabled'])
-                self.assertEqual(meta['attention'], 'sol-attn')
+                self.assertEqual(meta['attention'], 'sage')
                 self.assertFalse(any(node['class_type'] == 'MiniMaxH3FirstBlockCache'
                                      for node in graph.values()))
                 self.assertEqual(graph['9304']['inputs']['samples'], ['125', 1])
@@ -20,8 +20,8 @@ class VariantTests(unittest.TestCase):
                 self.assertEqual(graph['121']['inputs']['samples'], ['9308', 0])
                 self.assertEqual(graph['122']['inputs']['samples'], ['9308', 0])
                 self.assertEqual(graph['9310']['inputs']['images'], ['122', 0])
-                self.assertEqual(graph['126']['inputs']['model'], ['9160', 0])
-                self.assertEqual(graph['9306']['inputs']['model'], ['9160', 0])
+                self.assertEqual(graph['126']['inputs']['model'], ['145', 0])
+                self.assertEqual(graph['9306']['inputs']['model'], ['145', 0])
 
     def test_legacy_workflows_skip_context_and_use_sol(self):
         for task in ('t2v', 'fl2v', 'r2v'):
@@ -220,6 +220,35 @@ class VariantTests(unittest.TestCase):
         self.assertEqual(graph['9304']['inputs']['samples'], ['125', 1])
         self.assertEqual(graph['9308']['inputs']['sigmas'], ['9307', 0])
         self.assertEqual(len(graph['9307']['inputs']['sigmas'].split(',')), 9)
+
+    def test_basic_scheduler_after_latent_upscale_is_adjustable(self):
+        for variant in ('fflf_20260920', 'ref2v_20260920'):
+            graph, meta = self.build(variant, turbo_enabled=False, pass1_split_enabled=False,
+                                     second_pass_schedule='basic', second_pass_scheduler='linear_quadratic',
+                                     second_pass_steps=6, second_pass_denoise=.3)
+            self.assertNotIn('9300', graph)
+            self.assertEqual(graph['125']['inputs']['sigmas'], ['124', 0])
+            self.assertEqual(graph['9304']['inputs']['samples'], ['125', 1])
+            self.assertEqual(graph['9308']['inputs']['latent_image'], ['9304', 0])
+            self.assertEqual(graph['9308']['inputs']['sigmas'], ['9307', 0])
+            self.assertEqual(graph['9307']['class_type'], 'BasicScheduler')
+            self.assertEqual(graph['9307']['inputs']['model'], graph['9306']['inputs']['model'])
+            self.assertEqual(graph['9307']['inputs']['scheduler'], 'linear_quadratic')
+            self.assertEqual(graph['9307']['inputs']['steps'], 6)
+            self.assertEqual(graph['9307']['inputs']['denoise'], .3)
+            self.assertEqual(graph['122']['inputs']['samples'], ['9308', 0])
+            self.assertEqual(graph['9310']['inputs']['images'], ['122', 0])
+            self.assertEqual(meta['latent_refine_strategy'], 'basic_scheduler')
+        with self.assertRaisesRegex(ValueError, 'complete first pass'):
+            self.build(second_pass_schedule='basic', pass1_split_enabled=True)
+        with self.assertRaisesRegex(ValueError, 'requires latent upscale'):
+            self.build(second_pass_schedule='basic', latent_upscale=False)
+        with self.assertRaisesRegex(ValueError, 'Unsupported second-pass scheduler'):
+            self.build(second_pass_schedule='basic', second_pass_scheduler='unknown')
+        with self.assertRaisesRegex(ValueError, 'Second-pass steps'):
+            self.build(second_pass_schedule='basic', second_pass_steps=2.5)
+        with self.assertRaisesRegex(ValueError, 'second_pass_denoise'):
+            self.build(second_pass_schedule='basic', second_pass_denoise=0)
 
     def test_baked_model_refine_preserves_clean_first_pass_for_both_tabs(self):
         for variant in ('fflf_20260920', 'ref2v_20260920'):

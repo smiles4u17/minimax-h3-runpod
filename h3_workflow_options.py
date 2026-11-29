@@ -54,7 +54,10 @@ def workflow_options(data):
     variant = str(data.get("workflow_variant") or "legacy")
     if variant not in VARIANTS:
         raise ValueError("Unknown H3 workflow variant")
-    if variant == "legacy" and "pass1_split_enabled" not in data and not data.get("refine_enabled"):
+    if (variant == "legacy" and "pass1_split_enabled" not in data
+            and not any(data.get(name) for name in ("refine_enabled", "latent_upscale", "rtx_upscale"))
+            and data.get("output_mode") in (None, "none")
+            and data.get("second_pass_schedule", "sigmas") != "basic"):
         return {"workflow_variant": variant, **runtime}
     def flag(name, default):
         value = data.get(name, default)
@@ -70,6 +73,9 @@ def workflow_options(data):
             raise ValueError(f"{name} must be between {low} and {high}")
         return value
     mode = number("second_pass_sigma", 2, 1, 7)
+    second_schedule = str(data.get("second_pass_schedule") or "sigmas")
+    if second_schedule not in ("sigmas", "basic"):
+        raise ValueError("Second-pass schedule must be sigmas or basic")
     split = number("pass1_split", 3 if variant.startswith("fflf") else 6, 1, 1000)
     if not mode.is_integer() or not split.is_integer():
         raise ValueError("Sigma choice and split must be whole numbers")
@@ -83,22 +89,36 @@ def workflow_options(data):
     result = {"latent_upscale_precision": "auto", "workflow_variant": variant, "use_multi_image": flag("use_multi_image", False),
             "latent_upscale": flag("latent_upscale", variant != "legacy"), "rtx_upscale": flag("rtx_upscale", variant != "legacy"),
             "refine_enabled": flag("refine_enabled", False),
-            "pass1_split_enabled": flag("pass1_split_enabled", turbo or mode == 4),
+            "pass1_split_enabled": flag("pass1_split_enabled", (turbo or mode == 4) and second_schedule != "basic"),
             "turbo_enabled": turbo, "use_larry": flag("use_larry", False), "final_megapixels": number("final_megapixels", 1.0, .2, 2),
-            "second_pass_sigma": int(mode), "pass1_split": int(split), "reference_resolution": reference_resolution,
+            "second_pass_sigma": int(mode), "second_pass_schedule": second_schedule,
+            "pass1_split": int(split), "reference_resolution": reference_resolution,
             "latent_upscale_model": str(data.get("latent_upscale_model") or "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors")}
     mode = data.get('output_mode')
     if mode is not None:
         if mode not in ('none', 'latent', 'rtx'):
             raise ValueError('Output mode must be none, latent or rtx')
         result.update(output_mode=mode, latent_upscale=mode in ('latent', 'rtx'), rtx_upscale=mode == 'rtx')
+    if second_schedule == "basic":
+        if not result["latent_upscale"]:
+            raise ValueError("BasicScheduler second pass requires latent upscale")
+        if result["pass1_split_enabled"]:
+            raise ValueError("BasicScheduler second pass requires a complete first pass; disable first-pass split")
+        scheduler = str(data.get("second_pass_scheduler") or "linear_quadratic")
+        if scheduler not in {"simple", "beta", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "linear_quadratic", "kl_optimal"}:
+            raise ValueError("Unsupported second-pass scheduler")
+        steps = number("second_pass_steps", 8, 1, 1000)
+        if not steps.is_integer():
+            raise ValueError("Second-pass steps must be a whole number")
+        result.update(second_pass_scheduler=scheduler, second_pass_steps=int(steps),
+                      second_pass_denoise=number("second_pass_denoise", .3, .001, 1))
     if result["latent_upscale"] or result["refine_enabled"]:
-        if result["second_pass_sigma"] == 6:
+        if second_schedule == "sigmas" and result["second_pass_sigma"] == 6:
             steps = number("refine_steps", 4, 1, 1000)
             if not steps.is_integer():
                 raise ValueError("Refinement steps must be a whole number")
             result.update(refine_steps=int(steps), refine_start_sigma=number("refine_start_sigma", .45, .000001, 1))
-        elif result["second_pass_sigma"] == 7:
+        elif second_schedule == "sigmas" and result["second_pass_sigma"] == 7:
             result["refine_sigmas"] = parse_refine_sigmas(data.get("refine_sigmas", ""))
     return {**result, **runtime}
 
@@ -130,7 +150,7 @@ def first_pass_steps(options, steps, recipe="custom"):
     split = options["pass1_split"] if enabled else steps
     if split > steps:
         raise ValueError("First-pass split cannot exceed total schedule steps")
-    if options["second_pass_sigma"] == 4 and split >= steps:
+    if options["second_pass_schedule"] == "sigmas" and options["second_pass_sigma"] == 4 and split >= steps:
         raise ValueError("Remaining sigmas require an enabled first-pass split below the total step count")
     return split
 

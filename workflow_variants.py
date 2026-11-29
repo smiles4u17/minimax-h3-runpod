@@ -80,6 +80,7 @@ def apply_variant(graph, payload, materialize, model_name):
     if upscale or options['refine_enabled']:
         steps = int(payload.get('steps', 6))
         effective_split = first_pass_steps(options, steps, payload.get('acceleration_recipe'))
+        basic_refine = options['second_pass_schedule'] == 'basic'
         clean_refine = not options['turbo_enabled'] and options['second_pass_sigma'] != 4
         if effective_split < steps:
             sigmas = copy.deepcopy(graph['125']['inputs']['sigmas'])
@@ -115,22 +116,28 @@ def apply_variant(graph, payload, materialize, model_name):
                         split_conds_to_windows=options['context_split_conds'])
         add('9306', 'BasicGuider', model=model, conditioning=second_conditioning)
         mode = options['second_pass_sigma']
-        schedules = REFINE_SIGMAS if clean_refine else SIGMAS
-        values = schedules.get(mode)
-        if mode == 6:
-            count = options['refine_steps']
-            values = format_refine_sigmas(options['refine_start_sigma'] * (count - i) / count for i in range(count + 1))
-        elif mode == 7:
-            values = options['refine_sigmas']
-        second_sigmas = ['9300',1] if mode == 4 else add('9307','ManualSigmas',sigmas=values)
+        values = None
+        if basic_refine:
+            second_sigmas = add('9307', 'BasicScheduler', model=model,
+                                scheduler=options['second_pass_scheduler'], steps=options['second_pass_steps'],
+                                denoise=options['second_pass_denoise'])
+        else:
+            schedules = REFINE_SIGMAS if clean_refine else SIGMAS
+            values = schedules.get(mode)
+            if mode == 6:
+                count = options['refine_steps']
+                values = format_refine_sigmas(options['refine_start_sigma'] * (count - i) / count for i in range(count + 1))
+            elif mode == 7:
+                values = options['refine_sigmas']
+            second_sigmas = ['9300',1] if mode == 4 else add('9307','ManualSigmas',sigmas=values)
         final_latent = add('9308', 'SamplerCustomAdvanced', noise=['129',0], guider=['9306',0],
             sampler=graph['125']['inputs']['sampler'], sigmas=second_sigmas, latent_image=refine_latent)
         graph['121']['inputs']['samples'] = final_latent
         graph['122']['inputs']['samples'] = final_latent
         options.update(first_pass_steps=effective_split,
                        reference_encoding_reused=reuse_references,
-                       latent_refine_strategy='clean_low_noise' if clean_refine else 'split_schedule',
-                       second_pass_sigmas=values if values is not None else 'remaining')
+                       latent_refine_strategy='basic_scheduler' if basic_refine else 'clean_low_noise' if clean_refine else 'split_schedule',
+                       second_pass_sigmas='basic_scheduler' if basic_refine else values if values is not None else 'remaining')
         if payload.get('pdd_enabled'):
             options['pdd_refinement'] = 'dense_base_without_pdd_heads'
     if crop_images:
