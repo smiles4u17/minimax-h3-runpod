@@ -104,11 +104,9 @@ def apply_variant(graph, payload, materialize, model_name):
             if crop_images:
                 crop_input_images(graph, '9305', 9520)
             second_conditioning = ['9305', 0]
-        # FirstBlockCache only belongs to pass one. Share all preceding LoRAs/attention.
+        # Share the first pass model, LoRAs, and attention with refinement.
         model = graph['126']['inputs']['model']
         if graph[model[0]]['class_type'] == 'H3PDDAcceleration':
-            model = graph[model[0]]['inputs']['model']
-        if graph[model[0]]['class_type'] == 'MiniMaxH3FirstBlockCache':
             model = graph[model[0]]['inputs']['model']
         if options['context_windows']:
             model = add('9180', 'MiniMaxH3ContextWindows', model=model,

@@ -12,7 +12,6 @@ ARG SAGEATTENTION_ADA_WHEEL_SHA256
 ARG COMFYUI_REF=49b61c3cd044fb65acd97a960467a00414694146
 ARG KJNODES_REF=35e5956193769d18a13136cdedb73a36a05c73e6
 ARG TURBO_REF=55fee864dd7b2976b1c4ce3c3d5f7968f181409f
-ARG FBCACHE_REF=18362a23175771e68e4aa737d333bf4d4ee825fc
 ARG VHS_REF=4ee72c065db22c9d96c2427954dc69e7b908444b
 ARG H3_LOWVRAM_REF=f34cb9b8311ab1a1df31e9aa3c74bcd851c7bd36
 
@@ -58,8 +57,6 @@ RUN set -eux; \
       https://github.com/kijai/ComfyUI-KJNodes.git "$KJNODES_REF"; \
     install_node /comfyui/custom_nodes/ComfyUI-MiniMax-H3-Turbo \
       https://github.com/Larryvrh/ComfyUI-MiniMax-H3-Turbo.git "$TURBO_REF"; \
-    install_node /comfyui/custom_nodes/ComfyUI-fasterminimax \
-      https://github.com/Apache0ne/ComfyUI-fasterminimax.git "$FBCACHE_REF"; \
     install_node /comfyui/custom_nodes/ComfyUI-VideoHelperSuite \
       https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git "$VHS_REF"; \
     install_node /comfyui/custom_nodes/ComfyUI-MiniMaxH3-LowVRAM \

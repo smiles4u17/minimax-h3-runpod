@@ -505,11 +505,11 @@ def build_prompt_book_h3_request(
         sampler = "euler"
     latent = flag(data, "latent_upscale", bool(preset["latent_upscale"])) if "latent_upscale" in data else bool(preset["latent_upscale"])
     rtx = flag(data, "rtx_upscale", False)
-    cache_enabled = flag(data, "cache_enabled", True)
+    cache_enabled = False
     attention = parse_sampling(data.get("attention"), ATTENTION_MODES, "sage", "attention")
     megapixels = parse_number(data.get("megapixels"), float(preset["megapixels"]), 0.2, 2.0, "Low res MP")
     final_megapixels = parse_number(data.get("final_megapixels"), float(preset["final_megapixels"]), 0.2, 2.0, "Latent upscale MP")
-    cache_threshold = parse_number(data.get("cache_threshold"), float(preset["cache_threshold"]), 0.0, 1.0, "Cache threshold")
+    cache_threshold = None
     split = int(parse_number(data.get("pass1_split"), max(1, steps - 1), 1, 1000, "First-pass split", whole=True))
     second_sigma = int(parse_number(data.get("second_pass_sigma"), 2, 1, 5, "Second-pass sigmas", whole=True))
     if latent:
@@ -517,8 +517,6 @@ def build_prompt_book_h3_request(
             raise ValueError("First-pass split cannot exceed the step count")
         if split == steps and second_sigma == 4:
             raise ValueError("Remaining sigmas require a first-pass split below the step count")
-    if attention in {"sol-attn", "sla", "vsa"} and cache_enabled:
-        raise ValueError("Turn off FirstBlockCache when using Sol, SLA, or VSA")
     if attention == "vsa" and not flag(data, "sparse_trained_weights", False):
         raise ValueError("VSA needs the trained-weights confirmation")
     aspect = str(data.get("aspect_ratio") or "").strip()
@@ -703,10 +701,9 @@ def build_prompt_book_h3_request(
         raise ValueError("First-pass split cannot exceed the step count")
     if request["latent_upscale"] and request["pass1_split"] == request["steps"] and request["second_pass_sigma"] == 4:
         raise ValueError("Remaining sigmas require a first-pass split below the step count")
-    request["attention"] = parse_sampling(request.get("attention"), ATTENTION_MODES, "sage", "attention")
-    request["cache_enabled"] = flag(request, "cache_enabled", False)
-    if request["attention"] in {"sol-attn", "sla", "vsa"} and request["cache_enabled"]:
-        raise ValueError("Turn off FirstBlockCache when using Sol, SLA, or VSA")
+    request["attention"] = parse_sampling(request.get("attention"), ATTENTION_MODES, "auto", "attention")
+    request["cache_enabled"] = False
+    request.pop("cache_threshold", None)
     request["seed_random"] = flag(request, "seed_random", True)
     if not request["seed_random"]:
         request["seed"] = data.get("seed", inherited.get("seed", 0) if inherited is not None else 0)

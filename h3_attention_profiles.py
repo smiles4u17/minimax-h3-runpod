@@ -10,8 +10,8 @@ SLA_ADAPTER = 'minimax_h3_fl2v_turbo_4step_v0.1_768p_sla_comfyui_bf16.safetensor
 SLA_MODEL = 'minimax_h3_fl2va_pruned_int8_convrot.safetensors'
 PROFILES = {
     'custom': {'label': 'Custom attention settings', 'attention': None, 'evidence': 'User configuration'},
-    'auto': {'label': 'Auto · GPU-adaptive Sage / native', 'attention': 'auto',
-             'evidence': 'Supported dense default; not a claim of fastest performance'},
+    'auto': {'label': 'Auto · Sol / Sage / native', 'attention': 'auto',
+             'evidence': 'Uses Sol when the worker kernel is available; otherwise Sage, then native'},
     'sage': {'label': 'Sage · dense baseline', 'attention': 'sage',
              'evidence': 'SM89 and SM120 builds; GPU validation recorded separately'},
     'sol': {'label': 'Sol-Attn · training-free candidate', 'attention': 'sol-attn',
@@ -33,7 +33,6 @@ def apply_profile(data):
         raise ValueError(profile['evidence'])
     if profile['attention'] is not None:
         result['attention'] = profile['attention']
-        result['cache_enabled'] = False
     if profile_id == 'sol':
         result.setdefault('sparse_tau', 1.3)
         result.setdefault('sparse_start_percent', 0.2)
@@ -46,8 +45,6 @@ def validate_attention(data, capability=None, sparse_available=None):
     mode = str(data.get('attention') or 'auto')
     if mode not in {'sol-attn', 'sla', 'vsa'}:
         return
-    if data.get('cache_enabled'):
-        raise ValueError('Sparse attention cannot be combined with FirstBlockCache')
     if capability is not None and tuple(capability) not in {(8, 9), (12, 0)}:
         raise ValueError('Sparse attention has not been validated for this worker architecture')
     if sparse_available is False:

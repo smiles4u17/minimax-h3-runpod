@@ -134,7 +134,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(graph["9160"]["inputs"]["sink_conditioning"], "exact_kv_and_rows")
             self.assertNotIn("145", graph)
             self.assertEqual(meta["attention"], mode)
-        for changes in ({"cache_enabled": True}, {"sparse_keep_percent": 0},
+        for changes in ({"sparse_keep_percent": 0},
                         {"sparse_start_percent": 0.9, "sparse_end_percent": 0.2}):
             with self.assertRaises(handler.InputError):
                 handler.build_preset(dict({"task": "t2v", "prompt": "robot", "attention": "sla",
@@ -328,7 +328,8 @@ class WorkflowTests(unittest.TestCase):
             "loras": [{"name": "H3/test.safetensors", "strength": 0.75}],
         })
         self.assertNotIn("145", workflow)
-        self.assertEqual(workflow["226"]["inputs"]["model"], ["152", 0])
+        self.assertNotIn("226", workflow)
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["152", 0])
         self.assertEqual(workflow["152"]["inputs"]["model"], ["9100", 0])
         self.assertEqual(workflow["182"]["inputs"]["last_frame"], ["902", 0])
         self.assertEqual(workflow["124"]["inputs"]["steps"], 6)
@@ -353,19 +354,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["119"]["inputs"]["vae_name"], "alternate_video_vae.safetensors")
         self.assertFalse(metadata["turbo_enabled"])
         self.assertFalse(metadata["cache_enabled"])
-        self.assertEqual(metadata["attention"], "sage")
+        self.assertEqual(metadata["attention"], "sol-attn")
 
-    def test_default_5090_path_uses_sage_without_cache(self) -> None:
+    def test_default_5090_path_uses_sol_without_cache(self) -> None:
         workflow, metadata = handler.build_preset({
             "task": "r2v",
             "prompt": "test prompt",
             "references": [asset("one.png")],
         })
-        self.assertIn("145", workflow)
+        self.assertNotIn("145", workflow)
         self.assertNotIn("210", workflow)
-        self.assertEqual(workflow["145"]["inputs"]["model"], ["152", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
-        self.assertEqual(metadata["attention"], "sage")
+        self.assertEqual(workflow["9160"]["inputs"]["model"], ["152", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9160", 0])
+        self.assertEqual(metadata["attention"], "sol-attn")
         self.assertFalse(metadata["cache_enabled"])
 
     def test_32gb_worker_chunks_h3_before_loras_attention_and_cache(self) -> None:
@@ -386,8 +387,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9140"]["inputs"]["memory_profile"], "minimum_vram")
         self.assertEqual(workflow["9140"]["inputs"]["block_prefetch"], "disable")
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["9140", 0])
-        self.assertEqual(workflow["145"]["inputs"]["model"], ["9100", 0])
-        self.assertEqual(workflow["210"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["9160"]["inputs"]["model"], ["9100", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9160", 0])
+        self.assertNotIn("210", workflow)
         self.assertEqual(metadata["gpu_vram_gb"], 32.0)
         self.assertEqual(metadata["low_vram_profile"], "minimum_vram")
 
@@ -454,8 +456,8 @@ class WorkflowTests(unittest.TestCase):
         })
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["127", 0])
         self.assertEqual(workflow["9101"]["inputs"]["model"], ["9100", 0])
-        self.assertEqual(workflow["145"]["inputs"]["model"], ["9101", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["9160"]["inputs"]["model"], ["9101", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9160", 0])
         self.assertEqual(metadata["loras"], [
             {"name": "H3/first.safetensors", "strength": 0.7},
             {"name": "H3/second.safetensors", "strength": 1.0},
@@ -477,12 +479,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("210", workflow)
         self.assertEqual(workflow["9150"]["inputs"]["sampler_name"], "res_multistep")
         self.assertEqual(workflow["124"]["inputs"]["scheduler"], "simple")
-        self.assertIn("145", workflow)
-        self.assertEqual(workflow["145"]["inputs"]["model"], ["127", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
-        self.assertEqual(workflow["126"]["inputs"]["model"], ["145", 0])
+        self.assertNotIn("145", workflow)
+        self.assertEqual(workflow["9160"]["inputs"]["model"], ["127", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9160", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9160", 0])
         self.assertEqual(metadata["sampler"], "res_multistep")
-        self.assertEqual(metadata["attention"], "sage")
+        self.assertEqual(metadata["attention"], "sol-attn")
         self.assertFalse(metadata["cache_enabled"])
 
     def test_10eros_er_sde_is_selectable(self) -> None:
@@ -519,6 +521,12 @@ class WorkflowTests(unittest.TestCase):
             })
         self.assertEqual(workflow["129"]["inputs"]["noise_seed"], 424242)
         self.assertEqual(metadata["seed"], 424242)
+
+    def test_blank_seed_is_randomized(self) -> None:
+        with mock.patch.object(handler.secrets, "randbelow", return_value=7654321):
+            workflow, metadata = handler.build_preset({"task": "t2v", "prompt": "robot", "seed": ""})
+        self.assertEqual(workflow["129"]["inputs"]["noise_seed"], 7654321)
+        self.assertEqual(metadata["seed"], 7654321)
 
     def test_r2v_references_and_audio(self) -> None:
         workflow, metadata = handler.build_preset({
@@ -612,11 +620,15 @@ class WorkflowTests(unittest.TestCase):
 
     def test_auto_attention_adapts_to_supported_gpu(self) -> None:
         with mock.patch.dict(handler.os.environ, {"ATTENTION_MODE": "auto"}):
-            self.assertEqual(handler._attention_mode("auto", (8, 9)), "sage")
+            self.assertEqual(handler._attention_mode("auto", (8, 9)), "sol-attn")
             self.assertEqual(handler._attention_mode("auto", (10, 0)), "native")
-            self.assertEqual(handler._attention_mode("auto", (12, 0)), "sage")
+            self.assertEqual(handler._attention_mode("auto", (12, 0)), "sol-attn")
+            with mock.patch.object(handler, '_sparse_available', return_value=False):
+                self.assertEqual(handler._attention_mode('auto', (8, 9)), 'sage')
             with mock.patch.object(handler, '_sage_available', return_value=False):
-                self.assertEqual(handler._attention_mode('auto', (8, 9)), 'native')
+                self.assertEqual(handler._attention_mode('auto', (8, 9)), 'sol-attn')
+                with mock.patch.object(handler, '_sparse_available', return_value=False):
+                    self.assertEqual(handler._attention_mode('auto', (8, 9)), 'native')
                 with self.assertRaisesRegex(RuntimeError, 'not importable'):
                     handler._attention_mode('sage', (8, 9))
 
@@ -629,8 +641,8 @@ class WorkflowTests(unittest.TestCase):
         with mock.patch.object(handler, '_gpu_info', return_value=('RTX 4090', (8, 9))):
             graph, metadata = handler.build_preset({'task': 't2v', 'prompt': 'robot', 'clip': handler.BLACKWELL_ENCODER})
         self.assertEqual(metadata['text_encoder'], handler.UNIVERSAL_ENCODER)
-        self.assertEqual(metadata['attention'], 'sage')
-        self.assertIn('145', graph)
+        self.assertEqual(metadata['attention'], 'sol-attn')
+        self.assertIn('9160', graph)
 
     def test_blackwell_only_encoder_rejected_on_older_gpu(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "MODEL_PROFILE=dual or universal"):

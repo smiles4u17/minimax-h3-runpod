@@ -508,7 +508,7 @@ function pbGenerationSettings() {
   const scheduler = val('pb_scheduler').trim();
   if (!sampler || sampler === 'h3_turbo') throw new Error('Choose a non-Turbo sampler for Prompt Book.');
   if (!scheduler) throw new Error('Choose a scheduler for Prompt Book.');
-  const random = pbChecked('pb_seed_random');
+  const random = pbChecked('pb_seed_random') || val('pb_seed').trim() === '';
   return {
     context_windows: pbChecked('pb_context_windows'),
     video_decoder: val('pb_video_decoder') || 'sol_int8',
@@ -523,8 +523,8 @@ function pbGenerationSettings() {
     reference_resolution: val('pb_reference_resolution') || 'generation',
     diagnostic_frames: pbChecked('pb_diagnostic_frames'),
     seed_random: random,
-    seed: random ? 0 : pbGenerationNumber('pb_seed', 'Seed', 0, Number.MAX_SAFE_INTEGER, true),
-    attention: val('pb_attention') || 'sage',
+    seed: random ? -1 : pbGenerationNumber('pb_seed', 'Seed', 0, Number.MAX_SAFE_INTEGER, true),
+    attention: val('pb_attention') || 'auto',
     cache_enabled: pbChecked('pb_cache_enabled'),
     cache_threshold: pbChecked('pb_cache_enabled') ? pbGenerationNumber('pb_cache_threshold', 'Cache threshold', 0, 1) : 0.18,
   };

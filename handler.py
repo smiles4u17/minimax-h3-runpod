@@ -75,13 +75,11 @@ def runtime_limits(payload):
 TASKS = {
     "fl2v": {
         "template": "fl2v.json",
-        "cache": "226",
         "conditioning": "182",
         "save": "900",
     },
     "r2v": {
         "template": "r2v.json",
-        "cache": "210",
         "conditioning": "136",
         "save": "92",
     },
@@ -266,7 +264,8 @@ def _sage_available() -> bool:
         return False
 
 
-def _attention_mode(requested: str, capability: tuple[int, int] | None) -> str:
+def _attention_mode(requested: str, capability: tuple[int, int] | None,
+                    allow_sparse: bool = True) -> str:
     configured = (requested or os.environ.get("ATTENTION_MODE", "auto")).lower()
     if configured not in {"auto", "sage", "native", "sla", "sol-attn", "vsa"}:
         raise InputError("attention must be auto, sage, native, sla, sol-attn, or vsa")
@@ -278,6 +277,8 @@ def _attention_mode(requested: str, capability: tuple[int, int] | None) -> str:
         return "sage"
     if configured in {"native", "sla", "sol-attn", "vsa"}:
         return configured
+    if allow_sparse and capability in SAGE_CAPABILITIES and _sparse_available():
+        return "sol-attn"
     return "sage" if capability in SAGE_CAPABILITIES and _sage_available() else "native"
 
 
@@ -286,7 +287,7 @@ def _sparse_available():
         import torch
         import comfy_kitchen
         return torch.cuda.is_available() and comfy_kitchen.sol_attn_is_available(torch.device('cuda:0'))
-    except (ImportError, RuntimeError, AttributeError):
+    except Exception:
         return False
 
 
@@ -354,7 +355,6 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     duration = float(payload.get("duration", 15.0))
     megapixels = float(payload.get("megapixels", 0.6))
     steps = int(payload.get("steps", 6))
-    threshold = float(payload.get("cache_threshold", 0.18))
     if not math.isfinite(duration) or duration < 1:
         raise InputError("duration must be a finite number of at least 1 second")
     if not 0.2 <= megapixels <= 2.0:
@@ -362,7 +362,6 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     turbo_enabled = _payload_bool(payload.get("turbo_enabled"), default=True)
     sampler = str(payload.get("sampler") or ("h3_turbo" if turbo_enabled else "res_multistep")).lower()
     scheduler = str(payload.get("scheduler") or ("simple" if turbo_enabled else "beta")).lower()
-    cache_enabled = _payload_bool(payload.get("cache_enabled"), default=False)
     if sampler not in SAMPLERS:
         raise InputError(f"Unsupported sampler: {sampler}")
     if scheduler not in SCHEDULERS:
@@ -371,14 +370,13 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
         raise InputError("The dedicated H3 Turbo sampler requires turbo_enabled=true")
     if steps < 1 or isinstance(payload.get("steps"), bool) or float(payload.get("steps", 6)) != steps:
         raise InputError("steps must be a positive whole number")
-    if not 0 <= threshold <= 1:
-        raise InputError("cache_threshold must be between 0 and 1")
 
     workflow["132"]["inputs"]["value"] = duration
     workflow["115"]["inputs"]["megapixels"] = megapixels
     workflow["115"]["inputs"]["aspect_ratio"] = str(payload.get("aspect_ratio", "16:9 (Widescreen)"))
     workflow["124"]["inputs"]["steps"] = steps
-    seed = int(payload.get("seed", secrets.randbelow(2**63 - 1)))
+    raw_seed = payload.get("seed")
+    seed = -1 if raw_seed is None or str(raw_seed).strip() == "" else int(raw_seed)
     if seed < 0:
         seed = secrets.randbelow(2**53)
     workflow["129"]["inputs"]["noise_seed"] = seed
@@ -477,12 +475,13 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     if _payload_bool(payload.get('pdd_enabled')):
         if str(payload.get('acceleration_recipe') or '') != 'pdd8':
             raise InputError('Use the PDD recipe with the full original head-bank checkpoint; trunk-only LoRA loading is unsupported')
-        if turbo_enabled or sampler != 'euler' or scheduler != 'simple' or cache_enabled or steps != 8:
-            raise InputError('PDD requires 8-step Euler/simple, separate Turbo and cache disabled')
+        if turbo_enabled or sampler != 'euler' or scheduler != 'simple' or steps != 8:
+            raise InputError('PDD requires 8-step Euler/simple and separate Turbo disabled')
 
-    attention = _attention_mode(str(payload.get("attention") or ""), capability)
+    attention = _attention_mode(str(payload.get("attention") or ""), capability,
+                                allow_sparse=not _payload_bool(payload.get('pdd_enabled')))
     try:
-        validate_attention({**payload, 'attention': attention, 'model': effective_model,
+        validate_attention({**payload, 'attention': attention, 'cache_enabled': False, 'model': effective_model,
                             'turbo_enabled': turbo_enabled, 'sampler': sampler, 'scheduler': scheduler, 'steps': steps},
                            capability, _sparse_available() if attention in {'sol-attn', 'sla', 'vsa'} else None)
     except (TypeError, ValueError) as exc:
@@ -494,8 +493,6 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
         model = ["145", 0]
 
     if attention in {"sla", "sol-attn", "vsa"}:
-        if cache_enabled:
-            raise InputError("Disable FirstBlockCache when using sparse attention")
         if attention == "vsa" and not _payload_bool(payload.get("sparse_trained_weights")):
             raise InputError("VSA requires matching trained model weights; confirm sparse_trained_weights")
         keep = float(payload.get("sparse_keep_percent", 10.0))
@@ -511,12 +508,9 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
         workflow["9160"] = {"class_type": "BlockSparseAttention", "inputs": inputs}
         model = ["9160", 0]
 
-    if cache_enabled:
-        workflow[spec["cache"]]["inputs"]["threshold"] = threshold
-        workflow[spec["cache"]]["inputs"]["model"] = model
-        model = [spec["cache"], 0]
-    else:
-        workflow.pop(spec["cache"], None)
+    # Legacy cache switches are ignored; no generation path uses FirstBlockCache.
+    workflow.pop("226", None)
+    workflow.pop("210", None)
     workflow["124"]["inputs"]["model"] = model
     workflow["126"]["inputs"]["model"] = model
     if _payload_bool(payload.get('pdd_enabled')):
@@ -556,8 +550,8 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
         "acceleration_recipe": payload.get('acceleration_recipe', 'custom'),
         "pdd_lora": payload.get('pdd_lora') if payload.get('pdd_enabled') else None,
         "scheduler": scheduler,
-        "cache_enabled": cache_enabled,
-        "cache_threshold": threshold if cache_enabled else None,
+        "cache_enabled": False,
+        "cache_threshold": None,
         "loras": [
             {"name": _normalize_lora_name(str(item["name"])), "strength": float(item.get("strength", 1.0))}
             for item in list(payload.get("loras", []))

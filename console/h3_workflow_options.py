@@ -16,8 +16,6 @@ def runtime_options(data):
     decoder = data.get('video_decoder', 'sol_int8')
     if decoder not in (*SOL_VAES, 'original'):
         raise ValueError('video_decoder must be sol_int8, sol_fp16 or original')
-    if enabled and data.get('cache_enabled', False):
-        raise ValueError('Disable FirstBlockCache when using context windows; its cache is not window-specific')
     return {'context_windows': enabled, 'video_decoder': decoder}
 
 def reference_frame_cap(settings, output_frames):

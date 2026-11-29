@@ -9,13 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 CUSTOM_ALLOWED = {
     "ImageResizeKJv2",
-    "MiniMaxH3FirstBlockCache",
     "MiniMaxH3MemoryEfficientSageAttentionPatch",
     "MiniMaxH3TurboLoRA",
     "MiniMaxH3TurboSampler",
 }
 REQUIRED_CUSTOM = {
-    "MiniMaxH3FirstBlockCache",
     "MiniMaxH3MemoryEfficientSageAttentionPatch",
     "MiniMaxH3TurboLoRA",
     "MiniMaxH3TurboSampler",

@@ -81,7 +81,7 @@
       "steps": 6,
       "denoise": 1,
       "model": [
-        "210",
+        "145",
         0
       ]
     },
@@ -121,7 +121,7 @@
   "126": {
     "inputs": {
       "model": [
-        "210",
+        "145",
         0
       ],
       "conditioning": [
@@ -282,25 +282,6 @@
     "class_type": "MiniMaxH3TurboSampler",
     "_meta": {
       "title": "MiniMax-H3 Turbo Sampler (4-step)"
-    }
-  },
-  "210": {
-    "inputs": {
-      "threshold": 0.18,
-      "warmup_steps": 1,
-      "max_consecutive_reuse": 1,
-      "start_percent": 0.0,
-      "end_percent": 1.0,
-      "downsample_factor": 1,
-      "verbose": false,
-      "model": [
-        "145",
-        0
-      ]
-    },
-    "class_type": "MiniMaxH3FirstBlockCache",
-    "_meta": {
-      "title": "MiniMax H3 First Block Cache"
     }
   }
 }

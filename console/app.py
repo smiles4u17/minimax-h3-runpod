@@ -527,7 +527,7 @@ def normalize_seed(value) -> tuple[int, bool]:
     """Comfy's WanVideoSampler rejects -1. Treat blank/negative as random valid seed."""
     try:
         if value is None or str(value).strip() == "":
-            return 12345, False
+            return random.randint(0, 2**53 - 1), True
         seed = int(float(value))
     except Exception:
         seed = 12345
@@ -4971,14 +4971,13 @@ async def run_h3(data: dict[str, Any]):
     try:
         duration_value = float(data['duration'] if data.get('duration') is not None else 15.0)
         megapixels_value = float(data['megapixels'] if data.get('megapixels') is not None else 0.2)
-        cache_value = float(data['cache_threshold'] if data.get('cache_threshold') is not None else 0.18)
     except (TypeError, ValueError) as exc:
         raise HTTPException(400, 'H3 duration, megapixels and cache threshold must be numbers') from exc
     turbo_enabled = as_bool(data.get("turbo_enabled"), True)
     seed_value, seed_was_randomized = normalize_seed(-1 if as_bool(data.get("seed_random"), False) else data.get("seed"))
     sampler = str(data.get("sampler") or ("h3_turbo" if turbo_enabled else "res_multistep")).lower()
     scheduler = str(data.get("scheduler") or ("simple" if turbo_enabled else "beta")).lower()
-    cache_enabled = as_bool(data.get("cache_enabled"), False)
+    cache_enabled = False
     if sampler not in H3_SAMPLERS:
         raise HTTPException(400, f"Unsupported H3 sampler: {sampler}")
     if scheduler not in H3_SCHEDULERS:
@@ -4994,8 +4993,6 @@ async def run_h3(data: dict[str, Any]):
     if not 0.2 <= megapixels_value <= 2.0:
         raise HTTPException(400, "H3 megapixels must be between 0.2 and 2.0")
 
-    if not 0 <= cache_value <= 1:
-        raise HTTPException(400, "H3 cache threshold must be between 0 and 1")
 
     storage_s = h3_storage_settings(s)
     try:
@@ -5032,7 +5029,6 @@ async def run_h3(data: dict[str, Any]):
         "sampler": sampler,
         "scheduler": scheduler,
         "cache_enabled": cache_enabled,
-        "cache_threshold": cache_value,
         "attention": str(data.get("attention") or "auto").lower(),
         "attention_profile": data.get('attention_profile', 'custom'),
         "aspect_ratio": str(data.get("aspect_ratio") or "16:9 (Widescreen)"),
@@ -5064,8 +5060,6 @@ async def run_h3(data: dict[str, Any]):
             payload[field] = value
     payload["sparse_trained_weights"] = as_bool(data.get("sparse_trained_weights"), False)
     if payload["attention"] in {"sol-attn", "sla", "vsa"}:
-        if cache_enabled:
-            raise HTTPException(400, "Disable FirstBlockCache when using sparse attention")
         if payload["attention"] == "vsa" and not payload["sparse_trained_weights"]:
             raise HTTPException(400, "Select matching VSA trained weights and confirm the sparse weights control")
         if not (0.5 <= payload["sparse_keep_percent"] <= 95 and 0 <= payload["sparse_tau"] <= 4
@@ -5081,8 +5075,6 @@ async def run_h3(data: dict[str, Any]):
             raise HTTPException(400, f"Invalid {name}") from e
     payload["sparse_trained_weights"] = as_bool(data.get("sparse_trained_weights"), False)
     if payload["attention"] in {"sol-attn", "sla", "vsa"}:
-        if cache_enabled:
-            raise HTTPException(400, "Disable FirstBlockCache when using sparse attention")
         if payload["attention"] == "vsa" and not payload["sparse_trained_weights"]:
             raise HTTPException(400, "Select matching VSA trained weights and confirm the sparse weights control")
         if not (0.5 <= payload["sparse_keep_percent"] <= 95 and 0 <= payload["sparse_tau"] <= 4

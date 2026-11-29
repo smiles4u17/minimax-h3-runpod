@@ -6,6 +6,23 @@ import test_handler
 from h3_workflow_options import validate_keyframes
 
 class VariantTests(unittest.TestCase):
+    def test_5090_and_pro4500_two_pass_graphs_never_use_first_block_cache(self):
+        for card in ('RTX 5090', 'RTX PRO 4500 Blackwell'):
+            with self.subTest(card=card), mock.patch.object(handler, '_gpu_info', return_value=(card, (12, 0))):
+                graph, meta = self.build('ref2v_20260920', latent_upscale=True,
+                                         rtx_upscale=True, cache_enabled=True, attention='auto')
+                self.assertFalse(meta['cache_enabled'])
+                self.assertEqual(meta['attention'], 'sol-attn')
+                self.assertFalse(any(node['class_type'] == 'MiniMaxH3FirstBlockCache'
+                                     for node in graph.values()))
+                self.assertEqual(graph['9304']['inputs']['samples'], ['125', 1])
+                self.assertEqual(graph['9308']['inputs']['latent_image'], ['9304', 0])
+                self.assertEqual(graph['121']['inputs']['samples'], ['9308', 0])
+                self.assertEqual(graph['122']['inputs']['samples'], ['9308', 0])
+                self.assertEqual(graph['9310']['inputs']['images'], ['122', 0])
+                self.assertEqual(graph['126']['inputs']['model'], ['9160', 0])
+                self.assertEqual(graph['9306']['inputs']['model'], ['9160', 0])
+
     def test_legacy_workflows_skip_context_and_use_sol(self):
         for task in ('t2v', 'fl2v', 'r2v'):
             graph, meta = handler.build_preset({'task': task, 'prompt': 'A toy robot',
@@ -42,8 +59,9 @@ class VariantTests(unittest.TestCase):
         self.assertNotIn('9181', graph)
         graph, _ = self.build(video_decoder='sol_fp16')
         self.assertEqual(graph['9181']['inputs']['vae_name'], 'minimax_h3_sol_vae_fp16.safetensors')
-        with self.assertRaisesRegex(handler.InputError, 'FirstBlockCache'):
-            self.build(context_windows=True, cache_enabled=True)
+        graph, meta = self.build(context_windows=True, cache_enabled=True)
+        self.assertIn('9180', graph)
+        self.assertFalse(meta['cache_enabled'])
         with self.assertRaisesRegex(handler.InputError, 'boolean'):
             self.build(context_windows='false')
 

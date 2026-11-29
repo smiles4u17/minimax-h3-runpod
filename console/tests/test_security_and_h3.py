@@ -93,16 +93,17 @@ class SecurityAndH3Tests(unittest.TestCase):
         self.assertFalse(post.call_args.kwargs['json']['store'])
 
 
-    def test_h3_numeric_validation_preserves_zero_cache_threshold(self):
+    def test_h3_numeric_validation_ignores_removed_cache_settings(self):
         data = {'settings': {'runpod_api_key': 'key', 'h3_endpoint_id': 'test'},
                 'task': 't2v', 'prompt': 'A toy robot', 'turbo_enabled': False,
-                'steps': 8, 'sampler': 'euler', 'cache_threshold': 0}
+                'steps': 8, 'sampler': 'euler', 'cache_threshold': 2, 'cache_enabled': True}
         with mock.patch.object(media_console, 'configured_s3_helper', return_value=object()):
             result = self.client.post('/api/payload/preview/h3', json=data)
             self.assertEqual(result.status_code, 200, result.text)
-            self.assertEqual(result.json()['payload']['cache_threshold'], 0)
-            for name in ('duration', 'megapixels', 'cache_threshold'):
-                for value in ('invalid', 0 if name != 'cache_threshold' else 2):
+            self.assertNotIn('cache_threshold', result.json()['payload'])
+            self.assertFalse(result.json()['payload']['cache_enabled'])
+            for name in ('duration', 'megapixels'):
+                for value in ('invalid', 0):
                     result = self.client.post('/api/payload/preview/h3', json={**data, name: value})
                     self.assertEqual(result.status_code, 400, result.text)
 
