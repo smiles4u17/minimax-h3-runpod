@@ -29,7 +29,8 @@ class VariantTests(unittest.TestCase):
                 'context_windows': True, 'references': [asset('robot.png')],
                 'first_frame': asset('robot.png')})
             self.assertNotIn('9180', graph)
-            self.assertEqual(graph['122']['inputs']['vae'], ['9181', 0])
+            self.assertEqual(graph['122']['inputs']['vae'], ['119', 0])
+            self.assertEqual(graph['119']['inputs']['vae_name'], 'minimax_h3_sol_vae_int8_convrot.safetensors')
             self.assertTrue(meta['context_windows'])
 
     def test_context_only_reaches_refinement(self):
@@ -47,7 +48,7 @@ class VariantTests(unittest.TestCase):
                                  ['145', 0] if attention == 'sage' else ['9162', 0])
                 for node in graph.values():
                     if node['class_type'] == 'VAEDecode':
-                        self.assertEqual(node['inputs']['vae'], ['9181', 0])
+                        self.assertEqual(node['inputs']['vae'], ['119', 0])
                 conditioning = '182' if variant.startswith('fflf') else '136'
                 self.assertEqual(graph[conditioning]['inputs']['vae'], ['119', 0])
                 self.assertEqual(graph['121']['inputs']['vae'], ['120', 0])
@@ -58,7 +59,7 @@ class VariantTests(unittest.TestCase):
         self.assertNotIn('9180', graph)
         self.assertNotIn('9181', graph)
         graph, _ = self.build(video_decoder='sol_fp16')
-        self.assertEqual(graph['9181']['inputs']['vae_name'], 'minimax_h3_sol_vae_fp16.safetensors')
+        self.assertEqual(graph['119']['inputs']['vae_name'], 'minimax_h3_sol_vae_fp16.safetensors')
         graph, meta = self.build(context_windows=True, cache_enabled=True)
         self.assertIn('9180', graph)
         self.assertFalse(meta['cache_enabled'])
@@ -126,34 +127,29 @@ class VariantTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'four'):
             self.build('fflf_20260920', photos=photos)
 
-    def assert_image_crop(self, graph, conditioning, key, original):
+    def assert_image_direct(self, graph, conditioning, key, original):
         inputs = graph[conditioning]['inputs']
-        crop = graph[inputs[key][0]]
-        self.assertEqual(crop['class_type'], 'ImageResizeKJv2')
-        self.assertEqual(crop['inputs']['image'], [original, 0])
+        self.assertEqual(inputs[key], [original, 0])
         self.assertEqual(graph[original]['class_type'], 'LoadImage')
-        self.assertEqual((crop['inputs']['width'], crop['inputs']['height']),
-                         (inputs['width'], inputs['height']))
-        self.assertEqual(crop['inputs']['keep_proportion'], 'crop')
-        self.assertEqual(crop['inputs']['crop_position'], 'center')
 
-    def test_input_crops_use_original_images_at_each_pass_size(self):
+    def test_input_images_connect_directly_at_each_pass_size(self):
         graph, _ = self.build(crop_input_images=True, latent_upscale=True)
         for conditioning in ('182', '9305'):
-            self.assert_image_crop(graph, conditioning, 'first_frame', '139')
-            self.assert_image_crop(graph, conditioning, 'last_frame', '901')
+            self.assert_image_direct(graph, conditioning, 'first_frame', '139')
+            self.assert_image_direct(graph, conditioning, 'last_frame', '901')
         self.assertEqual(graph['182']['inputs']['width'], ['115', 0])
         self.assertEqual(graph['9305']['inputs']['width'], ['9302', 0])
 
-    def test_input_crops_route_percentage_keyframes_and_ref2v_stills(self):
+    def test_input_images_route_percentage_keyframes_and_ref2v_stills(self):
         graph, _ = self.build(use_multi_image=True, crop_input_images=True, latent_upscale=True)
         for conditioning in ('182', '9305'):
-            self.assert_image_crop(graph, conditioning, 'image_1', '9401')
-            self.assert_image_crop(graph, conditioning, 'image_2', '9402')
+            self.assert_image_direct(graph, conditioning, 'image_1', '9401')
+            self.assert_image_direct(graph, conditioning, 'image_2', '9402')
         graph, _ = self.build('ref2v_20260920', crop_input_images=True, latent_upscale=True,
                               photos=[asset(f'view-{i}.png') for i in range(9)], keyframe_positions=[])
         for i in range(9):
-            self.assert_image_crop(graph, '136', f'ref_images.ref_image_{i}', str(8000 + i))
+            self.assert_image_direct(graph, '136', f'ref_images.ref_image_{i}', str(8000 + i))
+        self.assertEqual(graph['136']['inputs']['ref_image_size'], 'max')
         self.assertEqual(graph['9306']['inputs']['conditioning'], ['136', 0])
 
     def test_ref2v_empty_slots_keep_filled_reference_order(self):
@@ -342,7 +338,7 @@ class VariantTests(unittest.TestCase):
         self.assertNotIn('9320', normal)
         self.assertNotIn('9324', normal)
 
-    def test_reference_video_resize_preserves_audio_and_can_be_disabled(self):
+    def test_reference_video_resize_preserves_audio_and_keeps_images_full_detail(self):
         graph, _ = self.build('ref2v_20260920', reference_videos=[asset('clip.mp4')])
         source = graph['136']['inputs']['ref_videos.ref_video_0']
         self.assertEqual(graph[source[0]]['class_type'], 'ImageResizeKJv2')
@@ -354,9 +350,23 @@ class VariantTests(unittest.TestCase):
             self.assertEqual(graph[source[0]]['inputs'][key], value)
         self.assertEqual(graph['136']['inputs']['ref_video_audios.ref_video_audio_0'], ['8200', 2])
         original, _ = self.build('ref2v_20260920', reference_videos=[asset('clip.mp4')], reference_resolution='original')
-        self.assertEqual(original['136']['inputs']['ref_videos.ref_video_0'], ['8200', 0])
+        original_source = original['136']['inputs']['ref_videos.ref_video_0']
+        self.assertEqual(original[original_source[0]]['class_type'], 'ImageResizeKJv2')
+        self.assertEqual(original['136']['inputs']['ref_image_size'], 'max')
+        self.assertEqual(original['136']['inputs']['ref_images.ref_image_0'], ['8000', 0])
+
+    def test_rtx_output_edge_tracks_landscape_and_portrait_aspect(self):
+        for aspect, edge, expected in (
+            ('16:9 (Widescreen)', 1920, (1920, 1080)),
+            ('9:16 (Portrait Widescreen)', 1920, (1080, 1920)),
+            ('16:9 (Widescreen)', 2560, (2560, 1440)),
+        ):
+            with self.subTest(aspect=aspect, edge=edge):
+                graph, _ = self.build('ref2v_20260920', aspect_ratio=aspect, rtx_long_edge=edge)
+                inputs = graph['9310']['inputs']
+                self.assertEqual((inputs['resize_type.width'], inputs['resize_type.height']), expected)
         with self.assertRaises(ValueError):
-            self.build('ref2v_20260920', reference_resolution='invalid')
+            self.build('ref2v_20260920', rtx_long_edge=1921)
 
     def test_larry_uses_dedicated_sampler_both_passes(self):
         graph,_=self.build(use_larry=True,turbo_lora='H3/minimax_h3_turbo_v4_step600_ema.safetensors')
