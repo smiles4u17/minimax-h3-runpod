@@ -54,6 +54,8 @@ def workflow_options(data):
     variant = str(data.get("workflow_variant") or "legacy")
     if variant not in VARIANTS:
         raise ValueError("Unknown H3 workflow variant")
+    # Legacy requests without variant controls keep the original single-pass
+    # graph. An explicit output/refinement switch must still reach the builder.
     if (variant == "legacy" and "pass1_split_enabled" not in data
             and not any(data.get(name) for name in ("refine_enabled", "latent_upscale", "rtx_upscale"))
             and data.get("output_mode") in (None, "none")
@@ -79,9 +81,7 @@ def workflow_options(data):
     split = number("pass1_split", 3 if variant.startswith("fflf") else 6, 1, 1000)
     if not mode.is_integer() or not split.is_integer():
         raise ValueError("Sigma choice and split must be whole numbers")
-    reference_resolution = data.get('reference_resolution', 'generation')
-    if reference_resolution not in ('generation', 'original'):
-        raise ValueError('Reference resolution must be generation or original')
+    reference_resolution = 'generation'
     precision = data.get("latent_upscale_precision", "auto")
     if precision not in ("auto", "bf16", "fp16", "fp32"):
         raise ValueError("Latent upscale precision must be auto, bf16, fp16 or fp32")
@@ -94,6 +94,10 @@ def workflow_options(data):
             "second_pass_sigma": int(mode), "second_pass_schedule": second_schedule,
             "pass1_split": int(split), "reference_resolution": reference_resolution,
             "latent_upscale_model": str(data.get("latent_upscale_model") or "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors")}
+    rtx_edge = number("rtx_long_edge", 1920, 256, 4096)
+    if not rtx_edge.is_integer() or int(rtx_edge) % 8:
+        raise ValueError("RTX long edge must be a multiple of 8 pixels")
+    result["rtx_long_edge"] = int(rtx_edge)
     mode = data.get('output_mode')
     if mode is not None:
         if mode not in ('none', 'latent', 'rtx'):
