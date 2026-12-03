@@ -17,34 +17,14 @@ REFINE_SIGMAS = {1: "0.4500, 0.3000, 0.1500, 0.0000",
                  3: "0.4500, 0.3600, 0.2700, 0.1800, 0.0900, 0.0000",
                  5: "0.4500, 0.39375, 0.3375, 0.28125, 0.2250, 0.16875, 0.1125, 0.05625, 0.0000"}
 
-def crop_input_images(graph, conditioning, first_node_id):
-    inputs = graph[conditioning]['inputs']
-    image_keys = [key for key in inputs if key in ('first_frame', 'last_frame')
-                  or key.startswith('ref_images.ref_image_') or re.fullmatch(r'image_\d+', key)]
-    for index, key in enumerate(image_keys):
-        source = inputs[key]
-        original = graph[source[0]]
-        if original['class_type'] == 'ImageResizeKJv2':
-            source = original['inputs']['image']
-        node_id = str(first_node_id + index)
-        graph[node_id] = {'class_type': 'ImageResizeKJv2', 'inputs': {
-            'image': source, 'width': inputs['width'], 'height': inputs['height'],
-            'upscale_method': 'lanczos', 'keep_proportion': 'crop', 'crop_position': 'center',
-            'pad_color': '0, 0, 0', 'divisible_by': 2, 'device': 'cpu',
-        }}
-        inputs[key] = [node_id, 0]
-
-
 def apply_variant(graph, payload, materialize, model_name):
     options = workflow_options(payload)
     legacy = options['workflow_variant'] == 'legacy'
     conditioning = '182' if payload['task'] in ('fl2v', 't2v') else '136'
-    crop_images = payload.get('crop_input_images') is True and not payload.get('masked_edit')
     if legacy and 'pass1_split_enabled' not in options:
-        if crop_images:
-            crop_input_images(graph, conditioning, 9500)
-        return options
-    multi = options['use_multi_image']
+        if graph[conditioning]['class_type'] != 'MiniMaxH3ReferenceToVideo':
+            return options
+    multi = options.get('use_multi_image', False)
     photos = payload.get('photos', [])
     if not legacy:
         positions = (validate_reference_photos(photos) if payload['task'] == 'r2v' and not multi
@@ -52,14 +32,17 @@ def apply_variant(graph, payload, materialize, model_name):
     def add(n, kind, **inputs):
         graph[n] = {'class_type': kind, 'inputs': inputs}
         return [n, 0]
-    if not legacy and graph[conditioning]['class_type'] == 'MiniMaxH3ReferenceToVideo' and options['reference_resolution'] == 'generation':
+    if graph[conditioning]['class_type'] == 'MiniMaxH3ReferenceToVideo':
+        graph[conditioning]['inputs']['ref_image_size'] = 'max'
         for index, (name, source) in enumerate(list(graph[conditioning]['inputs'].items())):
             if name.startswith('ref_videos.'):
                 graph[conditioning]['inputs'][name] = add(str(9450+index), 'ImageResizeKJv2', image=source,
                     width=graph[conditioning]['inputs']['width'], height=graph[conditioning]['inputs']['height'],
                     upscale_method='nearest-exact', keep_proportion='crop', pad_color='0,0,0',
                     crop_position='center', divisible_by=2, device='cpu')
-        options['reference_resize'] = 'kjv2_nearest_exact_center_crop_cpu'
+        options['reference_resize'] = 'videos_only_kjv2_nearest_exact_center_crop_cpu'
+    if legacy and 'pass1_split_enabled' not in options:
+        return options
     if not legacy and multi:
         if payload.get('reference_videos') or payload.get('reference_audios') or payload.get('audio'):
             raise ValueError('Percentage keyframes cannot be combined with video/audio references; disable Use Multi IMG')
@@ -102,8 +85,6 @@ def apply_variant(graph, payload, materialize, model_name):
         if upscale and not reuse_references:
             graph['9305'] = copy.deepcopy(graph[conditioning])
             graph['9305']['inputs'].update(width=['9302',0], height=['9302',1])
-            if crop_images:
-                crop_input_images(graph, '9305', 9520)
             second_conditioning = ['9305', 0]
         # Share the first pass model, LoRAs, and attention with refinement.
         model = graph['126']['inputs']['model']
@@ -140,8 +121,6 @@ def apply_variant(graph, payload, materialize, model_name):
                        second_pass_sigmas='basic_scheduler' if basic_refine else values if values is not None else 'remaining')
         if payload.get('pdd_enabled'):
             options['pdd_refinement'] = 'dense_base_without_pdd_heads'
-    if crop_images:
-        crop_input_images(graph, conditioning, 9500)
     images = ['122',0]
     if options['rtx_upscale']:
         ratio = str(payload.get('aspect_ratio','16:9')).split()[0]
@@ -150,7 +129,8 @@ def apply_variant(graph, payload, materialize, model_name):
             raise ValueError('RTX output needs a numeric aspect ratio such as 16:9')
         w,h = map(int,match.groups())
         if not w or not h: raise ValueError('Invalid aspect ratio')
-        width,height = (1920, round(1920*h/w/8)*8) if w>=h else (round(1920*w/h/8)*8,1920)
+        edge = options['rtx_long_edge']
+        width,height = (edge, round(edge*h/w/8)*8) if w>=h else (round(edge*w/h/8)*8,edge)
         images = add('9310','RTXVideoSuperResolution',images=images,resize_type='target dimensions',
             **{'resize_type.width':width,'resize_type.height':height},quality='ULTRA')
     graph['130']['inputs']['images'] = images
