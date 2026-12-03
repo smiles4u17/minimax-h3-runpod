@@ -10,9 +10,9 @@ SLA_ADAPTER = 'minimax_h3_fl2v_turbo_4step_v0.1_768p_sla_comfyui_bf16.safetensor
 SLA_MODEL = 'minimax_h3_fl2va_pruned_int8_convrot.safetensors'
 PROFILES = {
     'custom': {'label': 'Custom attention settings', 'attention': None, 'evidence': 'User configuration'},
-    'auto': {'label': 'Auto · Sage / native', 'attention': 'auto',
-             'evidence': 'Uses Sage when available on the worker; otherwise native'},
-    'sage': {'label': 'Sage · dense baseline', 'attention': 'sage',
+    'auto': {'label': 'Auto · Sage + H3 Sol / native', 'attention': 'auto',
+             'evidence': 'Uses Sage followed by MiniMax H3 Sol attention when Sage is available; otherwise native'},
+    'sage': {'label': 'Sage + H3 Sol attention', 'attention': 'sage',
              'evidence': 'SM89 and SM120 builds; GPU validation recorded separately'},
     'sol': {'label': 'Sol-Attn · training-free candidate', 'attention': 'sol-attn',
             'evidence': 'Native Comfy kernel; benchmark against dense for this workload'},

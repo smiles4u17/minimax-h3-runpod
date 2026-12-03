@@ -342,6 +342,53 @@ def _apply_loras(
     return previous
 
 
+def _apply_power_loras(workflow: dict[str, Any], payload: dict[str, Any], model: list[Any]) -> list[Any]:
+    """Apply the PowerLoraStack node once for every H3 workflow variant."""
+    rows = payload.get("power_loras") or []
+    if not isinstance(rows, list):
+        raise InputError("power_loras must be a list")
+    if not rows:
+        return model
+    quantized = str(payload.get("power_lora_quantized") or "auto")
+    adaln = str(payload.get("power_lora_adaln") or "auto")
+    if quantized not in {"auto", "branch", "merge"} or adaln not in {"auto", "strip", "off"}:
+        raise InputError("Invalid Power LoRA stack options")
+    entries = []
+    for item in rows:
+        if not isinstance(item, dict) or "name" not in item:
+            raise InputError("Each Power LoRA needs a name and strength")
+        name = _normalize_lora_name(str(item["name"]))
+        strength = float(item.get("strength", 1.0))
+        minimum = -2 if Path(name).name.lower().startswith("motion_booster") else 0
+        if not minimum <= strength <= 2 or not math.isfinite(strength):
+            raise InputError(f"Power LoRA strength for {name} must be between {minimum} and 2")
+        if not _model_exists("loras", name):
+            raise InputError(f"Power LoRA is not installed in models/loras: {name}")
+        entries.append({"name": name, "strength": strength})
+    if _payload_bool(payload.get("power_lora_balance")):
+        try:
+            response = requests.post(COMFY_URL + "/h3_power_lora_stack/balance",
+                                     json={"loras": [entry["name"] for entry in entries]}, timeout=180)
+            response.raise_for_status()
+            results = response.json()["results"]
+        except Exception as exc:
+            raise InputError(f"Power LoRA balance measurement failed: {exc}") from exc
+        for entry in entries:
+            measured = results.get(entry["name"])
+            if not measured or measured.get("note") in {"not found", "unreadable", "no measurable layers"}:
+                raise InputError(f"Cannot balance Power LoRA {entry['name']}: {measured}")
+            factor = float(measured.get("factor", 1.0))
+            if not math.isfinite(factor) or not 0 < factor <= 1:
+                raise InputError(f"Invalid balance factor for {entry['name']}")
+            entry["strength"] *= factor
+    inputs: dict[str, Any] = {"model": model, "quantized_layers": quantized, "adaln_port": adaln}
+    for index, entry in enumerate(entries, 1):
+        inputs[f"lora_{index}"] = {"on": True, "lora": entry["name"], "strength": entry["strength"]}
+    workflow["9171"] = {"class_type": "H3PowerLoraStack", "inputs": inputs,
+                         "_meta": {"title": "API H3 Power LoRA Stack"}}
+    return ["9171", 0]
+
+
 def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     gpu_name, capability = _gpu_info()
     total_vram_gb = _gpu_total_vram_gb()
@@ -384,7 +431,11 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     requested_model = _model_name(payload, "model", "diffusion_models", default_model, validate_exists=False)
     effective_model = _effective_beta5_model(requested_model, payload, total_vram_gb)
     workflow["127"]["inputs"]["unet_name"] = _model_name({"model": effective_model}, "model", "diffusion_models", default_model)
-    workflow["119"]["inputs"]["vae_name"] = _model_name(payload, "video_vae", "vae", default_video_vae)
+    selected_decoder = str(payload.get('video_decoder') or 'sol_int8')
+    selected_video_vae = (SOL_VAES[selected_decoder] if selected_decoder in SOL_VAES
+                          else str(payload.get('video_vae') or default_video_vae))
+    workflow["119"]["inputs"]["vae_name"] = _model_name(
+        {'video_vae': selected_video_vae}, "video_vae", "vae", default_video_vae)
     workflow["120"]["inputs"]["vae_name"] = _model_name(payload, "audio_vae", "vae", default_audio_vae)
     workflow["128"]["inputs"]["clip_name"] = _model_name({"clip": selected_encoder}, "clip", "text_encoders", selected_encoder)
 
@@ -415,6 +466,7 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
         model = ["9140", 0]
 
     model = _apply_loras(workflow, list(payload.get("loras", [])), model)
+    model = _apply_power_loras(workflow, payload, model)
     turbo_family = "none"
     if turbo_enabled:
         turbo_name = _normalize_lora_name(str(payload.get("turbo_lora") or "H3/minimax_h3_turbo_v4_step600_ema.safetensors"))
@@ -487,6 +539,13 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     else:
         workflow["145"]["inputs"]["model"] = model
         model = ["145", 0]
+        workflow["9151"] = {"class_type": "MiniMaxH3MemoryEfficientSolAttentionPatch", "inputs": {
+            "model": model, "enabled": True, "tau": float(payload.get("sparse_tau", 1.3)),
+            "min_tokens": 4096, "strict": False, "thresh_type": "diag",
+            "int8_qk": False, "int8_pv": False,
+            "sink_conditioning": "exact_kv_and_rows", "dense_blocks": ""},
+            "_meta": {"title": "MiniMax H3 Memory Efficient Sol Attention after Sage"}}
+        model = ["9151", 0]
 
     if attention in {"sla", "sol-attn", "vsa"}:
         if attention == "vsa" and not _payload_bool(payload.get("sparse_trained_weights")):
@@ -552,6 +611,8 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
             {"name": _normalize_lora_name(str(item["name"])), "strength": float(item.get("strength", 1.0))}
             for item in list(payload.get("loras", []))
         ],
+        "power_loras": list(payload.get("power_loras") or []),
+        "power_lora_balance": _payload_bool(payload.get("power_lora_balance")),
         "seed": workflow["129"]["inputs"]["noise_seed"],
     }
 
@@ -635,6 +696,8 @@ def _patch_fl2v(workflow: dict[str, Any], payload: dict[str, Any]) -> None:
     if not first:
         raise InputError("first_frame is required for fl2v")
     workflow["139"]["inputs"]["image"] = _materialize_asset(first, "first_frame.png")
+    workflow["182"]["inputs"]["first_frame"] = ["139", 0]
+    workflow.pop("233", None)
     last = payload.get("last_frame")
     if last:
         workflow["901"] = {
@@ -642,17 +705,7 @@ def _patch_fl2v(workflow: dict[str, Any], payload: dict[str, Any]) -> None:
             "class_type": "LoadImage",
             "_meta": {"title": "LAST FRAME"},
         }
-        workflow["902"] = {
-            "inputs": {
-                "width": ["115", 0], "height": ["115", 1], "image": ["901", 0],
-                "upscale_method": "nearest-exact", "keep_proportion": "resize",
-                "pad_color": "0, 0, 0", "crop_position": "center",
-                "divisible_by": 2, "device": "cpu",
-            },
-            "class_type": "ImageResizeKJv2",
-            "_meta": {"title": "Resize Last Frame"},
-        }
-        workflow["182"]["inputs"]["last_frame"] = ["902", 0]
+        workflow["182"]["inputs"]["last_frame"] = ["901", 0]
 
 
 def _output_frame_count(payload: dict[str, Any]) -> int:
@@ -661,6 +714,7 @@ def _output_frame_count(payload: dict[str, Any]) -> int:
 
 
 def _patch_r2v(workflow: dict[str, Any], payload: dict[str, Any]) -> None:
+    workflow["136"]["inputs"]["ref_image_size"] = "max"
     references = payload.get("references") or []
     videos = payload.get("reference_videos") or []
     audios = payload.get("reference_audios") or ([] if not payload.get("audio") else [payload["audio"]])
@@ -843,17 +897,15 @@ def build_preset(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any
         metadata.update(apply_variant(workflow, payload, _materialize_asset, _model_name))
     except ValueError as exc:
         raise InputError(str(exc)) from exc
-    # Sol is used only for decode. Preserve the existing reference encoder and
-    # its frame mapping for FL2V, Ref2V, masked edits and keyframe conditioning.
+    # Use one selected video VAE throughout reference encoding and every decode.
     decoder = options['video_decoder']
     if decoder != 'original':
-        name = _model_name({'decoder': SOL_VAES[decoder]}, 'decoder', 'vae', SOL_VAES[decoder])
-        workflow['9181'] = {'class_type': 'VAELoader', 'inputs': {'vae_name': name}}
-        for node in workflow.values():
-            if node.get('class_type') in ('VAEDecode', 'VAEDecodeTiled'):
-                node['inputs']['vae'] = ['9181', 0]
+        workflow['119'].setdefault('_meta', {})['title'] = 'Sol VAE - all video passes'
+        metadata['video_vae'] = workflow['119']['inputs']['vae_name']
+    else:
+        workflow['119'].setdefault('_meta', {})['title'] = 'Original video VAE - all passes'
     metadata.update(options)
-    metadata['video_decoder_model'] = SOL_VAES.get(decoder, metadata['video_vae'])
+    metadata['video_decoder_model'] = workflow['119']['inputs']['vae_name']
     metadata["task"] = requested_task
     return workflow, metadata
 

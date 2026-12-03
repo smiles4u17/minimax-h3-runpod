@@ -331,9 +331,36 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("226", workflow)
         self.assertEqual(workflow["126"]["inputs"]["model"], ["152", 0])
         self.assertEqual(workflow["152"]["inputs"]["model"], ["9100", 0])
-        self.assertEqual(workflow["182"]["inputs"]["last_frame"], ["902", 0])
+        self.assertEqual(workflow["182"]["inputs"]["last_frame"], ["901", 0])
         self.assertEqual(workflow["124"]["inputs"]["steps"], 6)
         self.assertEqual(metadata["attention"], "native")
+
+    def test_power_stack_follows_ordinary_lora_in_all_h3_graphs(self) -> None:
+        for task in ("t2v", "fl2v", "r2v"):
+            with self.subTest(task=task), mock.patch.object(handler, '_model_exists', return_value=True):
+                payload = {"task": task, "prompt": "test", "turbo_enabled": False,
+                           "loras": [{"name": "H3/ordinary.safetensors", "strength": 0.6}],
+                           "power_loras": [{"name": "H3/motion_booster_v2_mlp_e995_r8.safetensors", "strength": -1.0}]}
+                if task == "fl2v": payload["first_frame"] = asset("first.png")
+                if task == "r2v": payload["references"] = [asset("ref.png")]
+                workflow, metadata = handler.build_preset(payload)
+                stack = workflow["9171"]
+                self.assertEqual(stack["class_type"], "H3PowerLoraStack")
+                self.assertEqual(stack["inputs"]["model"], ["9100", 0])
+                self.assertEqual(stack["inputs"]["lora_1"], {"on": True,
+                    "lora": "H3/motion_booster_v2_mlp_e995_r8.safetensors", "strength": -1.0})
+                self.assertEqual(metadata["power_loras"], payload["power_loras"])
+
+    def test_power_stack_balanced_mode_uses_measured_factor(self) -> None:
+        response = mock.Mock()
+        response.json.return_value = {"results": {"H3/patch.safetensors": {"factor": 0.4, "note": ""}}}
+        with (mock.patch.object(handler, '_model_exists', return_value=True),
+              mock.patch.object(handler.requests, 'post', return_value=response) as post):
+            workflow, _ = handler.build_preset({"task": "t2v", "prompt": "test", "turbo_enabled": False,
+                "power_loras": [{"name": "H3/patch.safetensors", "strength": 0.75}],
+                "power_lora_balance": True})
+        self.assertAlmostEqual(workflow["9171"]["inputs"]["lora_1"]["strength"], 0.3)
+        self.assertTrue(post.call_args.args[0].endswith('/h3_power_lora_stack/balance'))
 
     def test_turbo_disabled_uses_native_sampler_and_selected_models(self) -> None:
         workflow, metadata = handler.build_preset({
@@ -344,6 +371,7 @@ class WorkflowTests(unittest.TestCase):
             "steps": 20,
             "model": "alternate_h3.safetensors",
             "video_vae": "alternate_video_vae.safetensors",
+            "video_decoder": "original",
         })
         self.assertNotIn("152", workflow)
         self.assertNotIn("154", workflow)
@@ -366,7 +394,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("210", workflow)
         self.assertNotIn("9160", workflow)
         self.assertEqual(workflow["145"]["inputs"]["model"], ["152", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
         self.assertEqual(metadata["attention"], "sage")
         self.assertFalse(metadata["cache_enabled"])
 
@@ -389,7 +417,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9140"]["inputs"]["block_prefetch"], "disable")
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["9140", 0])
         self.assertEqual(workflow["145"]["inputs"]["model"], ["9100", 0])
-        self.assertEqual(workflow["126"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9151", 0])
         self.assertNotIn("210", workflow)
         self.assertEqual(metadata["gpu_vram_gb"], 32.0)
         self.assertEqual(metadata["low_vram_profile"], "minimum_vram")
@@ -458,7 +486,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["127", 0])
         self.assertEqual(workflow["9101"]["inputs"]["model"], ["9100", 0])
         self.assertEqual(workflow["145"]["inputs"]["model"], ["9101", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
         self.assertEqual(metadata["loras"], [
             {"name": "H3/first.safetensors", "strength": 0.7},
             {"name": "H3/second.safetensors", "strength": 1.0},
@@ -483,8 +511,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("145", workflow)
         self.assertNotIn("9160", workflow)
         self.assertEqual(workflow["145"]["inputs"]["model"], ["127", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
-        self.assertEqual(workflow["126"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9151", 0])
         self.assertEqual(metadata["sampler"], "res_multistep")
         self.assertEqual(metadata["attention"], "sage")
         self.assertFalse(metadata["cache_enabled"])
@@ -561,7 +589,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["8200"]["inputs"]["skip_first_frames"], 12)
         self.assertEqual(workflow["8200"]["inputs"]["select_every_nth"], 2)
         self.assertEqual(workflow["8200"]["inputs"]["frame_load_cap"], 56)
-        self.assertEqual(workflow["136"]["inputs"]["ref_videos.ref_video_0"], ["8200", 0])
+        video_source = workflow["136"]["inputs"]["ref_videos.ref_video_0"]
+        self.assertEqual(workflow[video_source[0]]["class_type"], "ImageResizeKJv2")
+        self.assertEqual(workflow[video_source[0]]["inputs"]["image"], ["8200", 0])
         self.assertEqual(workflow["136"]["inputs"]["ref_video_audios.ref_video_audio_0"], ["8200", 2])
         self.assertEqual(workflow["136"]["inputs"]["ref_audios.ref_audio_0"], ["8501", 0])
         self.assertEqual(workflow["136"]["inputs"]["ref_audios.ref_audio_1"], ["8503", 0])
