@@ -394,7 +394,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("210", workflow)
         self.assertNotIn("9160", workflow)
         self.assertEqual(workflow["145"]["inputs"]["model"], ["152", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
         self.assertEqual(metadata["attention"], "sage")
         self.assertFalse(metadata["cache_enabled"])
 
@@ -417,7 +417,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9140"]["inputs"]["block_prefetch"], "disable")
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["9140", 0])
         self.assertEqual(workflow["145"]["inputs"]["model"], ["9100", 0])
-        self.assertEqual(workflow["126"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9151", 0])
         self.assertNotIn("210", workflow)
         self.assertEqual(metadata["gpu_vram_gb"], 32.0)
         self.assertEqual(metadata["low_vram_profile"], "minimum_vram")
@@ -486,7 +486,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["127", 0])
         self.assertEqual(workflow["9101"]["inputs"]["model"], ["9100", 0])
         self.assertEqual(workflow["145"]["inputs"]["model"], ["9101", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
         self.assertEqual(metadata["loras"], [
             {"name": "H3/first.safetensors", "strength": 0.7},
             {"name": "H3/second.safetensors", "strength": 1.0},
@@ -511,8 +511,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("145", workflow)
         self.assertNotIn("9160", workflow)
         self.assertEqual(workflow["145"]["inputs"]["model"], ["127", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["145", 0])
-        self.assertEqual(workflow["126"]["inputs"]["model"], ["145", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9151", 0])
         self.assertEqual(metadata["sampler"], "res_multistep")
         self.assertEqual(metadata["attention"], "sage")
         self.assertFalse(metadata["cache_enabled"])
