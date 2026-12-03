@@ -539,6 +539,13 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     else:
         workflow["145"]["inputs"]["model"] = model
         model = ["145", 0]
+        workflow["9151"] = {"class_type": "MiniMaxH3MemoryEfficientSolAttentionPatch", "inputs": {
+            "model": model, "enabled": True, "tau": float(payload.get("sparse_tau", 1.3)),
+            "min_tokens": 4096, "strict": False, "thresh_type": "diag",
+            "int8_qk": False, "int8_pv": False,
+            "sink_conditioning": "exact_kv_and_rows", "dense_blocks": ""},
+            "_meta": {"title": "MiniMax H3 Memory Efficient Sol Attention after Sage"}}
+        model = ["9151", 0]
 
     if attention in {"sla", "sol-attn", "vsa"}:
         if attention == "vsa" and not _payload_bool(payload.get("sparse_trained_weights")):
