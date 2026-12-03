@@ -16,6 +16,7 @@ checks = {
     "comfy/model_management.py": ["RAM limited by cgroup"],
     "comfy_extras/nodes_sparse_attention.py": ['node_id="BlockSparseAttention"', '"sla"', '"sol-attn"', '"vsa"'],
     "custom_nodes/h3_pdd/pdd_node.py": ['H3PDDAcceleration', 'strict_schedule'],
+    "custom_nodes/ComfyUI-H3-PowerLoraStack/h3lora/nodes.py": ['"H3PowerLoraStack": H3PowerLoraStack'],
 }
 for filename, markers in checks.items():
     source = (root / filename).read_text(encoding="utf-8")
