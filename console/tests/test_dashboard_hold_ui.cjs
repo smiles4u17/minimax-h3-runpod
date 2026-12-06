@@ -8,4 +8,15 @@ const event={target:{closest:()=>null},button:0,pointerId:1,clientX:20,clientY:1
 handlers.pointerdown(event);assert.equal(delay,300);assert(!classes.has('cardDragging'));
 vm.runInContext('clearPending()',scope);assert(cleared);handlers.click(event);assert.equal(el.open,false);
 handlers.pointerdown(event);timer();assert(classes.has('cardDragging'));handlers.click(event);assert.equal(el.open,false);
+vm.runInContext('activePointerDrag=null',scope);
+el.dataset.locked='true';timer=null;
+handlers.pointerdown(event);assert.equal(timer,null,'Locked title bars cannot start a drag');
+const locked={dataset:{layoutId:'locked',locked:'true'}};
+const first={dataset:{layoutId:'first'}}, second={dataset:{layoutId:'second'}}, last={dataset:{layoutId:'last'}};
+grid.children=[first,second,locked,last];
+const boundaryStart=source.indexOf('    function canReorder('), boundaryEnd=source.indexOf('    function updateCards(',boundaryStart);
+vm.runInContext(source.slice(boundaryStart,boundaryEnd),scope);
+assert.equal(scope.canReorder(first,second),true);
+assert.equal(scope.canReorder(first,locked),false);
+assert.equal(scope.canReorder(first,last),false);
 console.log('Title click toggles; hold delays drag; post-hold click does not toggle');

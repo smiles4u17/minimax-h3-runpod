@@ -7,7 +7,7 @@ class AttentionProfileTests(unittest.TestCase):
         source = {'attention_profile': 'sol', 'duration': 15, 'steps': 8, 'latent_upscale': True, 'rtx_upscale': True, 'cache_enabled': True}
         result = apply_profile(source)
         self.assertEqual(result['attention'], 'sol-attn')
-        self.assertFalse(result['cache_enabled'])
+        self.assertTrue(result['cache_enabled'])  # Legacy setting is ignored by the worker.
         for field in ('duration', 'steps', 'latent_upscale', 'rtx_upscale'):
             self.assertEqual(result[field], source[field])
         self.assertEqual(len(catalog()['cards']), 3)
@@ -20,7 +20,7 @@ class AttentionProfileTests(unittest.TestCase):
             result = apply_profile(source)
             validate_attention(result, (12, 0), True)
             self.assertEqual(result['attention'], 'sla')
-            self.assertFalse(result['cache_enabled'])
+            self.assertTrue(result['cache_enabled'])
             for key in ('model', 'sampler', 'steps', 'loras'):
                 self.assertEqual(result[key], source[key])
 
@@ -32,7 +32,7 @@ class AttentionProfileTests(unittest.TestCase):
                  'loras': [{'name': 'H3/'+SLA_ADAPTER, 'strength': 1}], 'sparse_trained_weights': True,
                  'turbo_enabled': False, 'sampler': 'euler', 'scheduler': 'simple', 'steps': 4}
         validate_attention(valid, (8, 9), True)
-        for override in ({'task': 'r2v'}, {'model': '10Eros_hybrid.safetensors'}, {'steps': 8}, {'cache_enabled': True}):
+        for override in ({'task': 'r2v'}, {'model': '10Eros_hybrid.safetensors'}, {'steps': 8}):
             with self.assertRaises(ValueError):
                 validate_attention({**valid, **override}, (12, 0), True)
         with self.assertRaisesRegex(ValueError, 'no compiled'):

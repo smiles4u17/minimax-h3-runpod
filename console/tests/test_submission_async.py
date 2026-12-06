@@ -24,7 +24,7 @@ class AsyncSubmissionTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError('Submission did not start')
         data = {'task': 't2v', 'prompt': 'A toy robot', 'turbo_enabled': False,
                 'steps': 8, 'sampler': 'euler', 'source_workflow': 'async-regression',
-                'settings': {'runpod_api_key': 'key', 'h3_endpoint_id': 'test'}}
+                'settings': {'generation_target': 'runpod', 'runpod_api_key': 'key', 'h3_endpoint_id': 'test'}}
         with (mock.patch.object(app, 'configured_s3_helper', return_value=object()),
               mock.patch.object(app, 'submit', side_effect=submit),
               mock.patch.object(app, 'record_job_event')):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import base64, importlib.util, ipaddress, json, os, re, secrets, shlex, shutil, socket, subprocess, time, uuid, webbrowser, hashlib, urllib.parse, random, sys, math, threading
+import asyncio, base64, importlib.util, ipaddress, json, os, re, secrets, shlex, shutil, socket, subprocess, time, uuid, webbrowser, hashlib, urllib.parse, random, sys, math, threading
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Optional
@@ -11,17 +11,20 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from output_sync import OutputSync
+from output_sync import OutputSync, organized_output_dir
+from runpod_batch import BatchQueue
 from generation_log import SubmissionLog
 from job_list import sent_requests, merge_live_requests, sorted_requests
 from h3_attention_profiles import apply_profile as apply_attention_profile, validate_attention, catalog as attention_profile_catalog
-from h3_workflow_options import workflow_options, validate_keyframes, validate_reference_photos, variant_defaults, reference_frame_cap
+from h3_workflow_options import CONTEXT_DEFAULTS, first_pass_steps, workflow_options, validate_keyframes, validate_reference_photos, variant_defaults, reference_frame_cap
 import prompt_book_h3
 import h3_acceleration
+import local_comfy
+import refmod_library as refmods
 from grok_enhancer import INSTRUCTIONS as GROK_DEFAULT_SYSTEM_PROMPT
 from runpod_monitor import endpoint_worker_logs, list_endpoint_workers, pod_logs, worker_logs, safe_id as runpod_safe_id, redact as redact_log
 
-APP_VERSION = "web-v16.29-long-h3"
+APP_VERSION = "web-v16.48-refmods"
 H3_SAMPLING = json.loads((Path(__file__).parent / 'h3_sampling.json').read_text(encoding='utf-8'))
 H3_SAMPLERS = set(H3_SAMPLING['samplers'])
 H3_SCHEDULERS = {"simple", "beta", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "linear_quadratic", "kl_optimal"}
@@ -35,6 +38,7 @@ GENERATION_LOG_DIR = APP_DIR / 'generation_logs'
 SUBMISSION_SOURCE = ContextVar('submission_source', default=None)
 HOME = Path.home()
 DATA_DIR = HOME / ".runpod_media_console_web"
+BATCH_QUEUE = BatchQueue(DATA_DIR / "runpod_batches.json")
 DEFAULT_OUTPUT_DIR = APP_DIR / "outputs"
 DEFAULT_CACHE_DIR = APP_DIR / "cache"
 DEFAULT_SAM_OUTPUT_DIR = APP_DIR / "sam_outputs"
@@ -55,6 +59,8 @@ THUMB_DIR = DEFAULT_CACHE_DIR / "thumb_cache"
 SAM_DIR = DEFAULT_SAM_OUTPUT_DIR
 SAM_HISTORY_PATH = DATA_DIR / "sam_history.json"
 PRESETS_PATH = DATA_DIR / "presets.json"
+DASHBOARD_LAYOUTS_PATH = DATA_DIR / "dashboard_layouts.json"
+DASHBOARD_LAYOUTS_LOCK = threading.Lock()
 ENDPOINT_PROFILES_PATH = DATA_DIR / "endpoint_profiles.json"
 JOB_HISTORY_PATH = DATA_DIR / "job_history.json"
 LAN_TOKEN_PATH = DATA_DIR / "lan_access_token.txt"
@@ -81,6 +87,8 @@ for d in (DATA_DIR, UPLOAD_DIR, OUTPUT_DIR, TEMP_DIR, THUMB_DIR, SAM_DIR):
 def defaults() -> dict[str, Any]:
     return {
         "grok_api_key":"", "grok_model":"grok-4.7", "grok_system_prompt": GROK_DEFAULT_SYSTEM_PROMPT,
+        "generation_target": "runpod",
+        "local_comfy": {"url": "http://127.0.0.1:8188", "low_vram": True, "models": {key: "" for key in local_comfy.MODEL_FIELDS}},
         "runpod_api_key":"", "h3_endpoint_id":"s1e3i9book2zhh",
         "poll_interval_seconds":4, "timeout_seconds":3600,
         "s3_endpoint_url":"https://s3api-eu-ro-1.runpod.io", "s3_access_key_id":"", "s3_secret_access_key":"",
@@ -1085,8 +1093,53 @@ H3_MODEL_MAX_BYTES = 64 * 1024 * 1024 * 1024
 # produces at most 512 parts at this size, instead of thousands of 16 MiB parts.
 H3_MODEL_PART_BYTES = 128 * 1024 * 1024
 H3_MODEL_PART_UPLOAD_ATTEMPTS = 5
-MODEL_DOWNLOAD_JOBS: dict[str, dict[str, Any]] = {}
+MODEL_DOWNLOAD_HISTORY_PATH = DATA_DIR / "model_download_jobs.json"
 MODEL_DOWNLOAD_LOCK = threading.Lock()
+MODEL_DOWNLOAD_TERMINAL = {"COMPLETED", "FAILED", "EXISTS", "CANCELLED", "INTERRUPTED"}
+
+
+def load_model_download_history(path: Path) -> dict[str, dict[str, Any]]:
+    saved = load_json(path, {})
+    if not isinstance(saved, dict):
+        return {}
+    jobs = {}
+    for job_id, job in saved.items():
+        if not isinstance(job, dict) or job.get("id") != job_id:
+            continue
+        if job.get("status") not in MODEL_DOWNLOAD_TERMINAL:
+            job = {**job, "status": "INTERRUPTED", "phase": "Console stopped during import",
+                   "error": "Check the H3 volume before retrying the import."}
+        jobs[job_id] = job
+    return jobs
+
+
+MODEL_DOWNLOAD_JOBS = load_model_download_history(MODEL_DOWNLOAD_HISTORY_PATH)
+
+
+def persist_model_download_history() -> None:
+    # Called with MODEL_DOWNLOAD_LOCK held. Do not save source URLs or signed redirects.
+    history = {job_id: dict(job) for job_id, job in MODEL_DOWNLOAD_JOBS.items()}
+    for job in history.values():
+        if job.get("error"):
+            job["error"] = re.sub(r"https?://[^\s]+", "[URL]", str(job["error"]))
+    try:
+        save_json(MODEL_DOWNLOAD_HISTORY_PATH, history)
+    except OSError as exc:
+        print(f"Could not save model import history: {exc}", file=sys.stderr)
+
+
+class ModelDownloadCancelled(Exception):
+    pass
+
+
+def check_model_download_cancelled(job_id: str, *, committing: bool = False) -> None:
+    with MODEL_DOWNLOAD_LOCK:
+        job = MODEL_DOWNLOAD_JOBS.get(job_id)
+        if job and job.get("cancel_requested"):
+            raise ModelDownloadCancelled()
+        if job and committing:
+            job.update(status="COMMITTING", phase="Finalizing S3 upload", updated_at=time.time())
+            persist_model_download_history()
 RUNPOD_PODS_API = "https://rest.runpod.io/v1/pods"
 H3_COMFYUI_TEMPLATE_ID = "2lv7ev3wfp"
 H3_COMFYUI_CONFIG_KEY = "runpod-slim/ComfyUI/extra_model_paths.yaml"
@@ -1373,6 +1426,61 @@ def list_h3_loras(s3: S3Helper) -> list[dict[str, Any]]:
             break
     return sorted(items, key=lambda item: item["name"].lower())
 
+
+def refmod_json(s3: S3Helper, key: str) -> dict[str, Any]:
+    try:
+        response = s3.client.get_object(Bucket=s3.bucket, Key=key)
+    except Exception as exc:
+        detail = getattr(exc, "response", {}) or {}
+        code = str((detail.get("Error") or {}).get("Code") or "")
+        if code in {"404", "NoSuchKey", "NotFound"}:
+            return {}
+        raise
+    data = json.loads(response["Body"].read())
+    if not isinstance(data, dict):
+        raise ValueError("Stored RefMod catalog is invalid")
+    return data
+
+
+def save_refmod_json(s3: S3Helper, key: str, data: dict[str, Any]) -> None:
+    s3.client.put_object(Bucket=s3.bucket, Key=key,
+                         Body=json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                         ContentType="application/json")
+
+
+def list_h3_refmods(s3: S3Helper) -> list[dict[str, Any]]:
+    catalog = refmod_json(s3, refmods.CATALOG_KEY)
+    result: list[dict[str, Any]] = []
+    token = None
+    while True:
+        args: dict[str, Any] = {"Bucket": s3.bucket, "Prefix": refmods.REFMOD_PREFIX + "/"}
+        if token:
+            args["ContinuationToken"] = token
+        page = s3.call("list_objects_v2", **args)
+        for obj in page.get("Contents") or []:
+            key = str(obj.get("Key") or "")
+            if not key.lower().endswith(".safetensors"):
+                continue
+            name = key[len(refmods.REFMOD_PREFIX) + 1:]
+            detail = catalog.get(name) or {}
+            result.append({"name": name, "label": detail.get("label") or refmods.refmod_label(name),
+                           "description": detail.get("description") or "", "kind": detail.get("kind") or "",
+                           "size": int(obj.get("Size") or 0),
+                           "volume_path": f"{s3.root}/{key}"})
+        if not page.get("IsTruncated"):
+            break
+        token = page.get("NextContinuationToken")
+        if not token:
+            break
+    counts: dict[str, int] = {}
+    for item in result:
+        key = item["label"].casefold()
+        counts[key] = counts.get(key, 0) + 1
+    for item in result:
+        if counts[item["label"].casefold()] > 1:
+            item["label"] += f" [{item['kind'] or item['name'][:8]}]"
+    return sorted(result, key=lambda item: item["label"].casefold())
+
 def list_h3_model_names(s3: S3Helper, prefix: str) -> list[str]:
     names: list[str] = []
     token = None
@@ -1470,6 +1578,7 @@ def model_download_job_update(job_id: str, **values: Any) -> None:
         job = MODEL_DOWNLOAD_JOBS.get(job_id)
         if job:
             job.update(values, updated_at=time.time())
+            persist_model_download_history()
 
 def upload_model_part(s3: S3Helper, key: str, upload_id: str, part_number: int, body: bytes) -> dict[str, Any]:
     last_error: Optional[Exception] = None
@@ -1560,11 +1669,11 @@ def verify_and_repair_model_parts(
     if missing:
         model_download_job_update(
             job_id,
-            status="VERIFYING",
             phase=f"Repairing {len(missing)} missing S3 part(s)",
             missing_parts=len(missing),
         )
         for index, number in enumerate(missing, start=1):
+            check_model_download_cancelled(job_id)
             start, length = part_ranges[number]
             body = download_model_range(resolved_url, download_s, start, length)
             persisted[number] = upload_model_part(s3, key, upload_id, number, body)
@@ -1586,6 +1695,7 @@ def run_model_download_job(job_id: str, request_data: dict[str, Any]) -> None:
     s3: Optional[S3Helper] = None
     key = ""
     try:
+        check_model_download_cancelled(job_id)
         saved = settings()
         download_s = saved.get("model_download") or {}
         s3 = require_h3_s3(saved)
@@ -1593,13 +1703,15 @@ def run_model_download_job(job_id: str, request_data: dict[str, Any]) -> None:
         destination = h3_model_destination(category)
         model_download_job_update(job_id, status="RESOLVING", phase="Resolving provider URL")
         resolved_url, hinted_name = resolve_model_download(str(request_data.get("url") or ""), download_s)
+        check_model_download_cancelled(job_id)
         with scoped_model_get(
             resolved_url,
             download_s,
             headers={"Accept-Encoding": "identity"},
             stream=True,
-            timeout=(30, 3600),
+            timeout=(30, 60),
         ) as response:
+            check_model_download_cancelled(job_id)
             response.raise_for_status()
             disposition = response.headers.get("content-disposition", "")
             match = re.search(r"filename\*?=(?:UTF-8''|\")?([^\";]+)", disposition, flags=re.I)
@@ -1607,6 +1719,7 @@ def run_model_download_job(job_id: str, request_data: dict[str, Any]) -> None:
             name = h3_remote_model_name(str(request_data.get("name") or "") or header_name or hinted_name)
             key = f"{destination}/{name}"
             if not as_bool(request_data.get("overwrite"), False) and h3_lora_exists(s3, key):
+                check_model_download_cancelled(job_id)
                 raise FileExistsError(f"{name} already exists in {destination}")
             total = int(response.headers.get("content-length") or 0)
             if str(response.headers.get("content-encoding") or "").lower() not in {"", "identity"}:
@@ -1622,6 +1735,7 @@ def run_model_download_job(job_id: str, request_data: dict[str, Any]) -> None:
             next_offset = 0
             part_number = 0
             for chunk in response.iter_content(chunk_size=H3_MODEL_PART_BYTES):
+                check_model_download_cancelled(job_id)
                 if not chunk:
                     continue
                 part_number += 1
@@ -1635,10 +1749,14 @@ def run_model_download_job(job_id: str, request_data: dict[str, Any]) -> None:
                 model_download_job_update(job_id, downloaded_bytes=downloaded, percent=percent, uploaded_parts=part_number)
             if not parts:
                 raise ValueError("Remote model download was empty")
+            if total and downloaded != total:
+                raise ValueError(f"Remote model download ended after {downloaded} bytes; expected {total}")
+            check_model_download_cancelled(job_id)
             model_download_job_update(job_id, status="VERIFYING", phase="Verifying S3 multipart inventory")
             parts = verify_and_repair_model_parts(
                 s3, key, upload_id, resolved_url, download_s, part_ranges, parts, job_id
             )
+            check_model_download_cancelled(job_id, committing=True)
             for completion_attempt in range(1, 4):
                 try:
                     s3.client.complete_multipart_upload(
@@ -1653,7 +1771,6 @@ def run_model_download_job(job_id: str, request_data: dict[str, Any]) -> None:
                         raise
                     model_download_job_update(
                         job_id,
-                        status="VERIFYING",
                         phase=f"S3 completion retry {completion_attempt}/2",
                     )
                     time.sleep(2 ** completion_attempt)
@@ -1663,14 +1780,27 @@ def run_model_download_job(job_id: str, request_data: dict[str, Any]) -> None:
             upload_id = ""
         model_download_job_update(job_id, status="COMPLETED", phase="Model available on H3 volume", percent=100, downloaded_bytes=downloaded, filename=name, key=key, volume_path=f"{s3.root}/{key}", s3_uri=f"s3://{s3.bucket}/{key}")
     except FileExistsError as e:
-        model_download_job_update(job_id, status="EXISTS", phase="File already exists", error=str(e), key=key)
+        with MODEL_DOWNLOAD_LOCK:
+            job = MODEL_DOWNLOAD_JOBS.get(job_id)
+            if job and job.get("cancel_requested"):
+                job.update(status="CANCELLED", phase="Download cancelled", updated_at=time.time())
+            elif job:
+                job.update(status="EXISTS", phase="File already exists", error=str(e), key=key, updated_at=time.time())
+            if job:
+                persist_model_download_history()
     except Exception as e:
+        cleanup_error = ""
         if upload_id and s3 and key:
             try:
                 s3.client.abort_multipart_upload(Bucket=s3.bucket, Key=key, UploadId=upload_id)
-            except Exception:
-                pass
-        model_download_job_update(job_id, status="FAILED", phase="Import failed", error=str(e))
+            except Exception as exc:
+                cleanup_error = f"Multipart cleanup failed: {exc}"
+        with MODEL_DOWNLOAD_LOCK:
+            cancelled = MODEL_DOWNLOAD_JOBS.get(job_id, {}).get("cancel_requested")
+        if cancelled and not cleanup_error:
+            model_download_job_update(job_id, status="CANCELLED", phase="Download cancelled")
+        else:
+            model_download_job_update(job_id, status="FAILED", phase="Import failed", error=cleanup_error or str(e))
 
 def remote_lora_name(response: requests.Response, requested_name: str = "") -> str:
     if str(requested_name or "").strip():
@@ -1705,6 +1835,8 @@ def h3_estimated_inline_bytes(sources: list[str], delivery: str = "auto") -> int
 def h3_effective_delivery(delivery: str, sources: list[str]) -> tuple[str, int]:
     """Choose one safe delivery mode using the combined H3 request size."""
     mode = str(delivery or "auto").lower()
+    if mode == "local_comfy":
+        return mode, 0
     if mode not in {"auto", "base64", "s3_url", "volume_path"}:
         raise ValueError("H3 delivery must be auto, base64, or network volume")
     estimated = h3_estimated_inline_bytes(sources, mode)
@@ -1727,6 +1859,7 @@ def payload_for_inspector(value):
 
 
 H3_PREVIEW = ContextVar("h3_preview", default=False)
+LOCAL_COMFY = local_comfy.LocalComfy(DATA_DIR / "local_comfy_jobs")
 
 
 def h3_localize_url(source: str) -> str:
@@ -1776,6 +1909,16 @@ def h3_asset_payload(source: str, kind: str, delivery: str, s3: Optional[S3Helpe
     volume, give the worker its mounted path instead.
     """
     raw = str(source or "").strip()
+    if delivery == 'local_comfy':
+        if not raw:
+            raise ValueError(f'H3 {kind} is required')
+        if H3_PREVIEW.get():
+            return {'name': Path(raw).name, 'preview_source': raw, 'preview_delivery': delivery}
+        localized = cached_s3_object_path(raw) if is_s3_uri(raw) else (cached_url(raw) if is_url(raw) else raw)
+        path = Path(localized)
+        if not path.is_file():
+            raise ValueError(f'Local input file not found: {raw}')
+        return {'name': path.name, 'local_path': str(path)}
     host = urllib.parse.urlparse(raw).hostname if is_url(raw) else ""
     try:
         local_url = host == "localhost" or bool(host and ipaddress.ip_address(host).is_loopback)
@@ -1946,8 +2089,9 @@ def output_folder_for_endpoint(endpoint_id: str, s: dict[str, Any]) -> tuple[Pat
     return base / "runs", "run"
 
 def next_output_path(out_dir: Path, prefix: str, ext: str) -> Path:
-    out_dir.mkdir(parents=True, exist_ok=True)
     ext = ext if ext.startswith(".") else f".{ext}"
+    out_dir = organized_output_dir(out_dir, ext)
+    out_dir.mkdir(parents=True, exist_ok=True)
     nums = []
     pattern = re.compile(rf"{re.escape(prefix)}_(\d+){re.escape(ext)}$", re.IGNORECASE)
     for p in out_dir.iterdir() if out_dir.exists() else []:
@@ -2134,16 +2278,10 @@ def save_outputs(job_id: str, st: dict[str,Any], s: dict[str,Any], endpoint_id: 
     with OUTPUT_SAVE_LOCK:
         receipt = load_json(receipt_path, {})
         if receipt.get('fingerprint') == fingerprint and receipt.get('files'):
-            try:
-                intact = all(Path(f['path']).is_file() and
-                             Path(f['path']).stat().st_size == f['size'] and
-                             Path(f['path']).stat().st_mtime_ns == f['mtime_ns'] for f in receipt['files'])
-            except (OSError, KeyError, TypeError):
-                intact = False
-            if intact:
-                if receipt.get('uploaded_s3'):
-                    st['_uploaded_s3'] = receipt['uploaded_s3']
-                return [f['path'] for f in receipt['files']]
+            if receipt.get('uploaded_s3'):
+                st['_uploaded_s3'] = receipt['uploaded_s3']
+            # Missing files were already delivered; do not recreate user deletions.
+            return [f['path'] for f in receipt['files'] if Path(f['path']).is_file()]
         saved = _save_outputs(job_id, st, s, endpoint_id, target_fps)
         if saved and not st.get('_download_errors'):
             try:
@@ -2471,11 +2609,18 @@ def validation_result(tab: str, data: dict[str, Any]) -> dict[str, Any]:
     warnings: list[str] = []
     info: dict[str, Any] = {}
     s = runtime_settings(data.get("settings", {}))
+    is_local = (data.get("generation_target") or s.get("generation_target")) == "local"
+    if is_local:
+        try:
+            data = local_comfy.overrides(data, s.get("local_comfy") or {})
+            local_comfy.base_url(s.get("local_comfy") or {})
+        except ValueError as exc:
+            errors.append(str(exc))
     samimate_h3 = tab == "samimate" and str(data.get("generation_backend") or "wan").lower() == "h3"
     endpoint = s.get("h3_endpoint_id") if tab == "h3" or samimate_h3 else (s.get("wan_endpoint_id") if tab in {"wan", "samimate"} else s.get("infinite_endpoint_id"))
-    if not s.get("runpod_api_key"):
+    if not is_local and not s.get("runpod_api_key"):
         errors.append("RunPod API key is missing.")
-    if not endpoint:
+    if not is_local and not endpoint:
         errors.append(("MiniMax H3" if tab == "h3" or samimate_h3 else ("WanAnimate" if tab in {"wan", "samimate"} else "InfiniteTalk")) + " endpoint ID is missing.")
     paths: dict[str, str] = {}
     if tab == "inf":
@@ -2495,14 +2640,14 @@ def validation_result(tab: str, data: dict[str, Any]) -> dict[str, Any]:
         turbo_enabled = as_bool(data.get("turbo_enabled"), True)
         sampler = str(data.get("sampler") or ("h3_turbo" if turbo_enabled else "res_multistep")).lower()
         scheduler = str(data.get("scheduler") or ("simple" if turbo_enabled else "beta")).lower()
-        cache_enabled = as_bool(data.get("cache_enabled"), False)
+        cache_enabled = False
         if sampler not in H3_SAMPLERS:
             errors.append("sampler is not supported.")
         if scheduler not in H3_SCHEDULERS:
             errors.append("scheduler is not supported.")
         if sampler == "h3_turbo" and not turbo_enabled:
             sampler = "res_multistep"
-        if not configured_s3_helper(h3_storage_settings(s)):
+        if not is_local and not configured_s3_helper(h3_storage_settings(s)):
             errors.append("H3 S3 bucket and credentials are required for generated video uploads.")
         if not str(data.get("prompt") or "").strip():
             errors.append("prompt is required.")
@@ -2606,7 +2751,7 @@ def validation_result(tab: str, data: dict[str, Any]) -> dict[str, Any]:
                     errors.append("H3 SAMimate duration must be a finite number of at least 1 second.")
             except (TypeError, ValueError):
                 errors.append("H3 SAMimate duration must be numeric.")
-            if not configured_s3_helper(h3_storage_settings(s)):
+            if not is_local and not configured_s3_helper(h3_storage_settings(s)):
                 errors.append("H3 S3 bucket and credentials are required for H3 SAMimate output.")
     return {"ok": not errors, "errors": errors, "warnings": warnings, "info": info}
 
@@ -2858,8 +3003,35 @@ async def json_decode_error_handler(request, exc: json.JSONDecodeError):
 def home(): return FileResponse(Path(__file__).parent/"static"/"index.html")
 @app.get("/api/version")
 def version(): return {"name":APP_NAME,"version":APP_VERSION}
+
+
+CONSOLE_INSTANCE = uuid.uuid4().hex
+
+
 @app.get("/api/health")
-def health(): return {"ok": True, "name": APP_NAME, "version": APP_VERSION}
+def health():
+    return {"ok": True, "name": APP_NAME, "version": APP_VERSION, "instance": CONSOLE_INSTANCE}
+
+
+@app.post("/api/server/restart", status_code=202)
+async def restart_console(request: Request):
+    client = request.client.host if request.client else ""
+    if not is_loopback_client(client) or not is_loopback_client(request.url.hostname or ""):
+        raise HTTPException(403, "Restart Server is available from the PC running the console")
+    if request.headers.get("x-media-console-action") != "restart-server":
+        raise HTTPException(403, "Missing restart action header")
+    origin = request.headers.get("origin")
+    if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "Restart Server must be requested from the console page")
+    restart = getattr(app.state, "request_restart", None)
+    if restart is None:
+        raise HTTPException(409, "Relaunch with Run_RunPod_Media_Console_Web.bat to enable Restart Server")
+    with MODEL_DOWNLOAD_LOCK:
+        if any(job["status"] not in MODEL_DOWNLOAD_TERMINAL for job in MODEL_DOWNLOAD_JOBS.values()):
+            raise HTTPException(409, "Wait for the active model import to finish before restarting")
+        app.state.restart_requested = True
+        restart()
+    return {"instance": CONSOLE_INSTANCE}
 @app.post("/api/h3/enhance-prompt")
 async def enhance_h3_prompt(data: dict[str, Any]):
     from grok_enhancer import enhance_prompt
@@ -2927,6 +3099,14 @@ def prepare_grok_media(data, cfg):
         return grok_media.prepare(data, cfg, resolve, ffmpeg_bin(), video_probe)
 
 
+@app.post("/api/local-comfy/check")
+def check_local_comfy(data: dict[str, Any]):
+    try:
+        return local_comfy.catalog(data.get('local_comfy') or settings().get('local_comfy') or {})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/settings")
 def get_settings(): return public_settings()
 @app.post("/api/settings")
@@ -2948,11 +3128,76 @@ def get_presets():
     if any(value is not None for value in retired):
         save_json(PRESETS_PATH, presets)
     return {"presets": presets}
+
+
+def validated_layout(cards: Any) -> list[dict[str, Any]]:
+    if not isinstance(cards, list) or len(cards) > 128:
+        raise HTTPException(400, "Invalid layout sections")
+    result = []
+    for card in cards:
+        if (not isinstance(card, dict) or not isinstance(card.get("id"), str)
+                or not 1 <= len(card["id"]) <= 160 or card.get("width") not in (2, 3, 6)
+                or not isinstance(card.get("collapsed"), bool)):
+            raise HTTPException(400, "Invalid layout section")
+        details = card.get("details", {})
+        if (not isinstance(details, dict) or len(details) > 40 or
+                any(len(key) > 160 or not isinstance(value, bool) for key, value in details.items())):
+            raise HTTPException(400, "Invalid layout subsection")
+        locked = card.get("locked", False)
+        if not isinstance(locked, bool):
+            raise HTTPException(400, "Invalid layout lock")
+        section = {**{key: card[key] for key in ("id", "width", "collapsed")}, "details": details, "locked": locked}
+        if "subsection_order" in card:
+            order = card["subsection_order"]
+            if (not isinstance(order, list) or len(order) > 40
+                    or any(not isinstance(item, str) or not 1 <= len(item) <= 160 for item in order)
+                    or len(set(order)) != len(order)):
+                raise HTTPException(400, "Invalid layout subsection order")
+            section["subsection_order"] = order
+        result.append(section)
+    return result
+
+
+@app.get("/api/dashboard-layouts")
+def get_dashboard_layouts():
+    return load_json(DASHBOARD_LAYOUTS_PATH, {})
+
+
+@app.put("/api/dashboard-layouts/{tab}")
+def put_dashboard_layout(tab: str, data: dict[str, Any]):
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", tab):
+        raise HTTPException(400, "Invalid layout page")
+    importing = data.get("import") is True
+    current = validated_layout(data["current"]) if "current" in data else None
+    presets = data.get("presets", [])
+    if not isinstance(presets, list) or len(presets) > 64:
+        raise HTTPException(400, "Invalid saved layouts")
+    updates = {}
+    for preset in presets:
+        name = preset.get("name", "") if isinstance(preset, dict) else ""
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+            raise HTTPException(400, "Enter a layout name of up to 100 characters")
+        updates[name.strip()] = {"name": name.strip(), "cards": validated_layout(preset.get("cards"))}
+    with DASHBOARD_LAYOUTS_LOCK:
+        layouts = load_json(DASHBOARD_LAYOUTS_PATH, {})
+        page = layouts.setdefault(tab, {})
+        saved = {preset["name"]: preset for preset in page.get("presets", [])}
+        if importing:
+            saved = {**updates, **saved}
+        else:
+            saved.update(updates)
+        if len(saved) > 64:
+            raise HTTPException(400, "This page already has 64 saved layouts")
+        page["presets"] = list(saved.values())
+        if current is not None and (not importing or "current" not in page):
+            page["current"] = current
+        save_json(DASHBOARD_LAYOUTS_PATH, layouts)
+        return page
 @app.post("/api/presets")
 async def save_preset(data: dict[str, Any]):
     name = clean_name(data.get("name") or "preset")
     tab = data.get("tab") or "h3"
-    if tab not in {"h3", "samimate"}:
+    if tab not in {"h3", "samimate", "promptbook"}:
         raise HTTPException(400, "Unsupported preset type.")
     presets = load_json(PRESETS_PATH, {})
     if not isinstance(presets, dict):
@@ -3298,6 +3543,74 @@ def h3_loras_list():
         return {"items": list_h3_loras(s3), "prefix": H3_LORA_PREFIX, "bucket": s3.bucket, "volume_root": s3.root}
     except Exception as e:
         raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/h3/refmods")
+def h3_refmods_list():
+    try:
+        s3 = require_h3_s3()
+        return {"items": list_h3_refmods(s3),
+                "assignments": refmod_json(s3, refmods.ASSIGNMENTS_KEY),
+                "volume_root": s3.root}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/h3/refmods/upload")
+async def h3_refmod_upload(file: UploadFile = File(...)):
+    temporary: Optional[Path] = None
+    try:
+        s3 = require_h3_s3()
+        original_name = h3_lora_name(file.filename or "")
+        name = original_name[:-12][:108] + ".safetensors"
+        temporary = TEMP_DIR / f"refmod_{uuid.uuid4().hex}_{name}"
+        size = await run_in_threadpool(copy_stream_limited, file.file, temporary,
+                                       H3_LORA_MAX_BYTES, "H3 RefMod")
+        if not size:
+            raise ValueError("The RefMod file is empty")
+        metadata = await run_in_threadpool(refmods.embedded_metadata, temporary)
+        digest = await run_in_threadpool(refmods.file_sha256, temporary)
+        existing = await run_in_threadpool(list_h3_refmods, s3)
+        match = next((item for item in existing if item["name"].startswith(digest + "__")), None)
+        if match:
+            return {"item": match, "deduplicated": True}
+        stored_name = f"{digest}__{name}"
+        key = f"{refmods.REFMOD_PREFIX}/{stored_name}"
+        await run_in_threadpool(s3.upload_to_key, temporary, key)
+        catalog = await run_in_threadpool(refmod_json, s3, refmods.CATALOG_KEY)
+        label = refmods.refmod_label(stored_name)
+        description = " ".join(str(metadata.get("description") or "").split())[:600]
+        catalog[stored_name] = {"label": label, "description": description,
+                                "kind": metadata.get("kind"), "sha256": digest}
+        await run_in_threadpool(save_refmod_json, s3, refmods.CATALOG_KEY, catalog)
+        return {"item": {"name": stored_name, "label": label,
+                         "description": description, "size": size,
+                         "volume_path": f"{s3.root}/{key}"}, "deduplicated": False}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+
+
+@app.post("/api/h3/refmods/assign")
+def h3_refmods_assign(data: dict[str, Any]):
+    try:
+        subject = str(data.get("subject_id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", subject):
+            raise ValueError("Select a Prompt Book girl first")
+        s3 = require_h3_s3()
+        library = {item["name"] for item in list_h3_refmods(s3)}
+        rows = refmods.clean_rows(data.get("refmods"), library)
+        assignments = refmod_json(s3, refmods.ASSIGNMENTS_KEY)
+        if rows:
+            assignments[subject] = rows
+        else:
+            assignments.pop(subject, None)
+        save_refmod_json(s3, refmods.ASSIGNMENTS_KEY, assignments)
+        return {"subject_id": subject, "refmods": rows}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)) from exc
 @app.get("/api/h3/models")
 def h3_models_list():
     try:
@@ -3365,15 +3678,42 @@ def h3_model_manager_import(data: dict[str, Any]):
             h3_remote_model_name(str(data.get("name") or ""))
         job_id = uuid.uuid4().hex
         with MODEL_DOWNLOAD_LOCK:
-            MODEL_DOWNLOAD_JOBS[job_id] = {"id": job_id, "status": "QUEUED", "phase": "Queued", "percent": 0, "created_at": time.time(), "updated_at": time.time()}
+            if getattr(app.state, "restart_requested", False):
+                raise HTTPException(503, "The console is restarting")
+            if any(job["status"] not in MODEL_DOWNLOAD_TERMINAL for job in MODEL_DOWNLOAD_JOBS.values()):
+                raise HTTPException(409, "A model import is already active")
+            MODEL_DOWNLOAD_JOBS[job_id] = {"id": job_id, "status": "QUEUED", "phase": "Queued", "percent": 0, "filename": str(data.get("name") or ""), "category": str(data.get("category") or ""), "created_at": time.time(), "updated_at": time.time()}
             if len(MODEL_DOWNLOAD_JOBS) > 50:
                 oldest = sorted(MODEL_DOWNLOAD_JOBS.values(), key=lambda item: item.get("created_at", 0))[:-50]
                 for item in oldest:
                     MODEL_DOWNLOAD_JOBS.pop(str(item.get("id") or ""), None)
+            persist_model_download_history()
         threading.Thread(target=run_model_download_job, args=(job_id, dict(data)), daemon=True, name=f"h3-model-{job_id[:8]}").start()
         return {"job_id": job_id, "status": "QUEUED"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(400, str(e)) from e
+@app.get("/api/h3/model-manager/import")
+def h3_model_manager_imports():
+    with MODEL_DOWNLOAD_LOCK:
+        return {"items": [dict(job) for job in reversed(MODEL_DOWNLOAD_JOBS.values())]}
+
+
+@app.post("/api/h3/model-manager/import/{job_id}/cancel")
+def h3_model_manager_cancel(job_id: str):
+    with MODEL_DOWNLOAD_LOCK:
+        job = MODEL_DOWNLOAD_JOBS.get(job_id)
+        if not job:
+            raise HTTPException(404, "Model import job not found")
+        if job["status"] in MODEL_DOWNLOAD_TERMINAL or job["status"] == "COMMITTING":
+            raise HTTPException(409, "The model import can no longer be cancelled")
+        job["cancel_requested"] = True
+        job["updated_at"] = time.time()
+        persist_model_download_history()
+        return dict(job)
+
+
 @app.get("/api/h3/model-manager/import/{job_id}")
 def h3_model_manager_import_status(job_id: str):
     with MODEL_DOWNLOAD_LOCK:
@@ -3447,7 +3787,7 @@ def h3_lora_import(data: dict[str, Any]):
         if temp_path:
             try: temp_path.unlink(missing_ok=True)
             except Exception: pass
-@app.get("/api/file")
+@app.api_route("/api/file", methods=["GET", "HEAD"])
 def file(path: str):
     p = Path(path)
     if not p.exists() or not p.is_file(): raise HTTPException(404,"file not found")
@@ -3586,7 +3926,7 @@ def browse(path: str="", media_type: str="All", search: str="", recursive: bool=
     return {"path":str(root),"parent":str(root.parent),"items":items}
 
 @app.get("/api/s3/browse")
-def s3_browse(prefix: str = "", media_type: str = "All", search: str = "", recursive: bool = False, sort_by: str = "name", sort_dir: str = "asc", storage: str = "main"):
+def s3_browse(prefix: str = "", media_type: str = "All", search: str = "", recursive: bool = False, sort_by: str = "name", sort_dir: str = "asc", storage: str = "main", continuation_token: str = "", folder_dates: bool = False):
     s = settings()
     try:
         storage_name, h = require_named_s3(storage, s)
@@ -3600,6 +3940,8 @@ def s3_browse(prefix: str = "", media_type: str = "All", search: str = "", recur
     search_l = (search or "").strip().lower()
     delimiter = "" if recursive else "/"
     kwargs = {"Bucket": h.bucket, "Prefix": clean_prefix, "MaxKeys": 500}
+    if continuation_token:
+        kwargs["ContinuationToken"] = continuation_token
     if delimiter:
         kwargs["Delimiter"] = delimiter
     try:
@@ -3609,7 +3951,7 @@ def s3_browse(prefix: str = "", media_type: str = "All", search: str = "", recur
     items = []
     folder_modified: dict[str, str] = {}
     folder_modified_truncated = False
-    if not recursive and sort_by == "modified" and resp.get("CommonPrefixes"):
+    if folder_dates and not recursive and sort_by == "modified" and resp.get("CommonPrefixes"):
         # CommonPrefixes do not carry timestamps.  Aggregate the newest object
         # timestamp beneath each visible folder only when the user requests a
         # modified-date sort, keeping ordinary browsing fast.
@@ -3661,7 +4003,7 @@ def s3_browse(prefix: str = "", media_type: str = "All", search: str = "", recur
         parts = clean_prefix.rstrip("/").split("/")
         parent = "/".join(parts[:-1])
         if parent: parent += "/"
-    return {"source": "s3", "storage": storage_name, "bucket": h.bucket, "path": clean_prefix, "parent": parent, "is_truncated": bool(resp.get("IsTruncated")), "folder_modified_truncated": folder_modified_truncated, "items": items[:500]}
+    return {"source": "s3", "storage": storage_name, "bucket": h.bucket, "path": clean_prefix, "parent": parent, "next_token": resp.get("NextContinuationToken") if resp.get("IsTruncated") else None, "is_truncated": bool(resp.get("IsTruncated")), "folder_modified_truncated": folder_modified_truncated, "items": items[:500]}
 
 @app.get("/api/s3/details")
 def s3_details(key: str, storage: str = "main"):
@@ -3675,45 +4017,88 @@ def s3_details(key: str, storage: str = "main"):
     url = f"/api/s3/preview?key={urllib.parse.quote(key)}&storage={storage_name}" if kind != "file" else ""
     return {"source": "s3", "storage": storage_name, "bucket": h.bucket, "key": key, "path": f"s3://{h.bucket}/{key}", "name": Path(key).name, "kind": kind, "size_mb": round((meta.get("ContentLength") or 0)/(1024*1024), 3), "modified": meta.get("LastModified").isoformat() if meta.get("LastModified") else "", "file_url": url}
 
-@app.get("/api/s3/preview")
+
+@app.delete("/api/browser/file")
+def browser_delete_file(request: Request, data: dict[str, Any]):
+    if request.headers.get("x-media-console-action") != "delete-file":
+        raise HTTPException(403, "Missing Media Browser action header")
+    source = data.get("source")
+    try:
+        if source == "local":
+            path = Path(str(data.get("path") or ""))
+            if not path.is_absolute() or not path.is_file():
+                raise HTTPException(404, "Local file not found")
+            path.unlink()
+        elif source == "s3":
+            key = data.get("key")
+            if not isinstance(key, str) or not key.strip() or key.endswith("/"):
+                raise HTTPException(400, "Select an S3 file")
+            _, helper = require_named_s3(str(data.get("storage") or ""))
+            if data.get("path") != f"s3://{helper.bucket}/{key}":
+                raise HTTPException(409, "The selected S3 bucket has changed")
+            helper.call("delete_object", Bucket=helper.bucket, Key=key)
+        else:
+            raise HTTPException(400, "Select a local or S3 file")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, f"File deletion failed: {exc}") from exc
+    return {"deleted": True}
+
+@app.api_route("/api/s3/preview", methods=["GET", "HEAD"])
 def s3_preview(request: Request, key: str, storage: str = "main"):
     key = str(key or "").strip()
     if not key:
         raise HTTPException(400, "S3 key required")
     s = settings()
     try:
-        storage_name, h = require_named_s3(storage, s)
+        _, h = require_named_s3(storage, s)
     except Exception as e:
         raise HTTPException(400, f"S3 settings are not complete: {e}")
-    try:
-        meta = s3_object_metadata(h, key)
-    except Exception as e:
-        raise HTTPException(404, f"S3 object not found: {e}")
+    def metadata():
+        try:
+            return s3_object_metadata(h, key)
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+                raise HTTPException(404, "S3 object not found") from exc
+            raise HTTPException(502, "S3 preview unavailable") from exc
+
+    if request.method == "HEAD":
+        meta = metadata()
+        headers = {"Accept-Ranges": "bytes", "Content-Length": str(meta["ContentLength"])}
+        if meta.get("ETag"):
+            headers["ETag"] = meta["ETag"]
+        return Response(media_type=media_type_for_path(key), headers=headers)
     # Stream only the bytes requested by the player, including seek requests.
     # Downloading a whole remote video before responding delayed every preview.
     kwargs = {"Bucket": h.bucket, "Key": key}
     byte_range = request.headers.get("range")
     if byte_range:
         if not re.fullmatch(r"bytes=(?:\d+-\d*|-\d+)", byte_range):
-            return Response(status_code=416, headers={"Content-Range": f"bytes */{meta.get('ContentLength', 0)}"})
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{metadata()['ContentLength']}"})
         kwargs["Range"] = byte_range
     try:
         obj = h.call("get_object", **kwargs)
     except Exception as e:
-        if getattr(e, "response", {}).get("Error", {}).get("Code") in {"InvalidRange", "RequestedRangeNotSatisfiable"}:
-            return Response(status_code=416, headers={"Content-Range": f"bytes */{meta.get('ContentLength', 0)}"})
+        error = getattr(e, "response", {})
+        status = error.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        if status == 416 or error.get("Error", {}).get("Code") in {"InvalidRange", "RequestedRangeNotSatisfiable"}:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{metadata()['ContentLength']}"})
+        if status == 404:
+            raise HTTPException(404, "S3 object not found") from e
         raise HTTPException(502, "S3 preview unavailable") from e
     body = obj["Body"]
     def chunks():
         try:
-            yield from body.iter_chunks(chunk_size=256 * 1024)
+            while chunk := body.read(256 * 1024):
+                yield chunk
         finally:
             body.close()
     headers = {"Accept-Ranges": "bytes", "Content-Length": str(obj["ContentLength"])}
     if obj.get("ContentRange"):
         headers["Content-Range"] = obj["ContentRange"]
-    if meta.get("ETag"):
-        headers["ETag"] = meta["ETag"]
+    if obj.get("ETag"):
+        headers["ETag"] = obj["ETag"]
     return StreamingResponse(chunks(), status_code=206 if obj.get("ContentRange") else 200,
                              media_type=media_type_for_path(Path(key)), headers=headers)
 
@@ -3801,8 +4186,8 @@ def s3_download_prefix(data: dict[str, Any]):
                 if not key or key.endswith("/"):
                     continue
                 rel = Path(*key[len(prefix):].lstrip("/").split("/")) if prefix and key.startswith(prefix) else Path(*key.split("/"))
-                out = out_root / rel
-                out.parent.mkdir(parents=True, exist_ok=True)
+                # Flatten remote nesting while preserving unique local names.
+                out = next_output_path(out_root, clean_name(rel.stem), rel.suffix or ".bin")
                 h.download_key(key, out)
                 count += 1
                 total_bytes += int(obj.get("Size") or 0)
@@ -4481,7 +4866,8 @@ def prepare_samimate_h3(data: dict[str, Any]):
         raise HTTPException(400, str(e)) from e
 
 
-SAMIMATE_MASK_LOCK = threading.Lock()
+SAMIMATE_MASK_LOCK = asyncio.Lock()
+SAM_SEGMENTATION_LOCK = asyncio.Lock()
 
 
 def samimate_mask_root():
@@ -4522,9 +4908,9 @@ def samimate_cached_masks(key):
 @app.post("/api/samimate/masks")
 async def prepare_samimate_masks(data: dict[str, Any]):
     # SAM runs are serialized locally; cache writes are published only on success.
-    with SAMIMATE_MASK_LOCK:
+    async with SAMIMATE_MASK_LOCK:
         try:
-            key, source = samimate_mask_signature(data)
+            key, source = await run_in_threadpool(samimate_mask_signature, data)
             cached = samimate_cached_masks(key)
             if cached and not data.get("force"):
                 cached["reused"] = True
@@ -4533,7 +4919,7 @@ async def prepare_samimate_masks(data: dict[str, Any]):
             folder.mkdir(exist_ok=True)
             generation_folder = folder / uuid.uuid4().hex
             generation_folder.mkdir()
-            prepared = prepare_samimate_h3({**data, "video_path": source, "width": 32, "height": 32})
+            prepared = await run_in_threadpool(prepare_samimate_h3, {**data, "video_path": source, "width": 32, "height": 32})
             # Keep authoritative sources outside the temporary-file cleanup area.
             for field in ("source_path", "composite_source_path"):
                 destination = generation_folder / (field + ".mkv")
@@ -4592,6 +4978,11 @@ async def sam_frame(data: dict[str, Any]):
 
 @app.post("/api/sam/run")
 async def sam_run(data: dict[str, Any]):
+    async with SAM_SEGMENTATION_LOCK:
+        return await run_in_threadpool(run_sam_segmentation, data)
+
+
+def run_sam_segmentation(data: dict[str, Any]):
     source_path = (data.get("source_path") or "").strip()
     if not source_path: raise HTTPException(400, "source_path required")
     try:
@@ -4746,6 +5137,31 @@ def prompt_book_status():
     }
 
 
+@app.post("/api/prompt-book/subject-person-name")
+def prompt_book_subject_person_name(data: dict[str, Any] | None = None):
+    body = data or {}
+    try:
+        return prompt_book_h3.book_post("/api/subjects/person-name", {
+            "id": body.get("id") or "",
+            "label": body.get("label") or "",
+        })
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/prompt-book/subject-person")
+def prompt_book_subject_person(data: dict[str, Any] | None = None):
+    body = data or {}
+    try:
+        return prompt_book_h3.book_post("/api/subjects/person", {
+            "id": body.get("id") or "",
+            "target": body.get("target") or "",
+            "label": body.get("label") or "",
+        })
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/prompt-book/catalog")
 def prompt_book_catalog():
     try:
@@ -4790,7 +5206,11 @@ def prompt_book_prompt(
         baked = prompt_book_h3.book_json("/api/prompt?" + query)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"prompt": baked.get("prompt") or "", "duration": baked.get("duration") or "", "width": baked.get("width") or 0, "height": baked.get("height") or 0}
+    helper = configured_s3_helper(h3_storage_settings(settings()))
+    assignments = refmod_json(helper, refmods.ASSIGNMENTS_KEY) if helper else {}
+    selected_b = subject_b if as_bool(threesome, False) else ""
+    prompt = refmods.prompt_with_refmods(baked.get("prompt") or "", assignments, subject, selected_b)
+    return {"prompt": prompt, "duration": baked.get("duration") or "", "width": baked.get("width") or 0, "height": baked.get("height") or 0}
 
 
 @app.api_route("/api/prompt-book/media/video/{name}", methods=["GET", "HEAD"])
@@ -4806,7 +5226,7 @@ def prompt_book_video(name: str, request: Request):
     if ranged:
         headers["Range"] = ranged
     try:
-        upstream = requests.get(url, headers=headers, stream=True, timeout=(10, 120))
+        upstream = requests.get(url, headers=headers, stream=True, timeout=(10, 900))
     except requests.RequestException as exc:
         raise HTTPException(400, "Prompt book video is not reachable") from exc
     if upstream.status_code >= 400:
@@ -4872,27 +5292,67 @@ def prompt_book_workflow_upload(data: dict[str, Any] | None = None):
     return {"ok": True, "network_volume_id": storage.get("s3_bucket") or "", "workflows": items}
 
 
+def local_submission_error(exc: Exception) -> HTTPException:
+    """Keep the traceback locally and make otherwise opaque local failures actionable."""
+    import traceback
+    incident = uuid.uuid4().hex[:12]
+    try:
+        GENERATION_LOG_DIR.mkdir(parents=True, exist_ok=True)
+        with (GENERATION_LOG_DIR / 'local_comfy_errors.log').open('a', encoding='utf-8') as stream:
+            stream.write(f'\n[{time.strftime("%Y-%m-%d %H:%M:%S")}] {incident}\n')
+            stream.write(''.join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+    except OSError:
+        pass
+    return HTTPException(500, f'Local ComfyUI submission failed ({type(exc).__name__}): {exc}. Diagnostic: {incident}')
+
+
 @app.post("/api/run/prompt-book")
 async def run_prompt_book(data: dict[str, Any]):
     try:
-        request, meta = await run_in_threadpool(prompt_book_h3.build_prompt_book_h3_request, data)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    result = await run_h3(request)
-    if isinstance(result, dict):
-        result["prompt_book"] = meta
-    return result
+        helper = configured_s3_helper(h3_storage_settings(settings()))
+        assignments = refmod_json(helper, refmods.ASSIGNMENTS_KEY) if helper else {}
+        data = dict(data, refmod_assignments=assignments)
+        try:
+            request, meta = await run_in_threadpool(prompt_book_h3.build_prompt_book_h3_request, data)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        request['batch_mode'] = as_bool(data.get('batch_mode'), False)
+        result = await run_h3(request)
+        if isinstance(result, dict):
+            result["prompt_book"] = meta
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        cfg = runtime_settings(data.get('settings') or {})
+        if (data.get('generation_target') or cfg.get('generation_target')) == 'local':
+            raise local_submission_error(exc) from exc
+        raise
 
 
 @app.post("/api/run/h3")
 async def run_h3(data: dict[str, Any]):
+    if data.get('source_workflow') == 'samimate':
+        data = {**data, 'workflow_variant': 'legacy', 'context_windows': False,
+                'latent_upscale': False, 'rtx_upscale': False}
+    s = runtime_settings(data.get('settings', {}))
+    target = str(data.get('generation_target') or s.get('generation_target') or 'runpod')
+    if target not in ('runpod', 'local'):
+        raise HTTPException(400, 'Generation destination must be RunPod or local ComfyUI')
+    is_local = target == 'local'
+    if is_local:
+        if as_bool(data.get('batch_mode'), False):
+            raise HTTPException(400, 'Local ComfyUI uses its own queue. Disable RunPod batch mode to send locally.')
+        try:
+            data = local_comfy.overrides(data, s.get('local_comfy') or {})
+            local_comfy.base_url(s.get('local_comfy') or {})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     try:
         data = h3_acceleration.recipe(data)
         data = apply_attention_profile(data)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if data.get('source_workflow') == 'samimate':
-        data['workflow_variant'] = 'legacy'
     try:
         variant_options = workflow_options(data)
         new_variant = variant_options['workflow_variant'] != 'legacy'
@@ -4921,11 +5381,7 @@ async def run_h3(data: dict[str, Any]):
                 data['sampler'] = 'h3_turbo'
             elif data.get('sampler') == 'h3_turbo':
                 raise ValueError('LightX2V requires a normal sampler')
-            if variant_options['latent_upscale'] and variant_options['pass1_split'] > int(data.get('steps',6)):
-                raise ValueError('First-pass split cannot exceed total schedule steps')
-            if (variant_options['latent_upscale'] and variant_options['pass1_split'] == int(data.get('steps',6))
-                    and variant_options['second_pass_sigma'] == 4):
-                raise ValueError('Remaining sigmas require a first-pass split below total steps')
+
     except (ValueError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
     if data.get("source_workflow") == "samimate":
@@ -4957,10 +5413,11 @@ async def run_h3(data: dict[str, Any]):
                         prompt=(str(data.get("prompt") or "").strip() if data.get("prompt_mode") == "custom" else samimate_h3_prompt(refs, str(data.get("subject_prompt") or "person"), str(data.get("prompt") or ""))))
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-    s = runtime_settings(data.get("settings", {}))
     key = s.get("runpod_api_key")
     endpoint = data.get("h3_endpoint_id") or s.get("h3_endpoint_id") or "s1e3i9book2zhh"
-    if not key or not endpoint:
+    if is_local:
+        endpoint = "local-comfy"
+    if not is_local and (not key or not endpoint):
         raise HTTPException(400, "RunPod key and MiniMax H3 endpoint required")
     task = str(data.get("task") or "fl2v").lower()
     if task not in {"t2v", "fl2v", "r2v"}:
@@ -4996,14 +5453,17 @@ async def run_h3(data: dict[str, Any]):
 
     storage_s = h3_storage_settings(s)
     try:
-        h3_s3 = configured_s3_helper(storage_s)
+        h3_s3 = None if is_local else configured_s3_helper(storage_s)
     except Exception as e:
         raise HTTPException(400, f"Invalid H3 network-volume S3 settings: {e}") from e
-    delivery = str(data.get("delivery") or "auto").lower()
-    h3_defaults = s.get("h3") or {}
+    batch_mode = as_bool(data.get('batch_mode'), False)
+    if batch_mode and data.get('source_workflow') == 'samimate':
+        raise HTTPException(400, 'Batch queue currently supports H3 and Prompt Book generation; SAMimate requires its interactive composite step')
+    delivery = 'local_comfy' if is_local else ('volume_path' if batch_mode else str(data.get('delivery') or 'auto').lower())
+    h3_defaults = (s.get("local_comfy") or {}).get("models", {}) if is_local else (s.get("h3") or {})
     try:
-        fl2va_model = h3_model_name(data.get("fl2va_model") or h3_defaults.get("fl2va_model"), "FL2VA model")
-        ref2va_model = h3_model_name(data.get("ref2va_model") or h3_defaults.get("ref2va_model"), "Ref2VA model")
+        fl2va_model = h3_model_name(data.get("fl2va_model") or h3_defaults.get("fl2va_model"), "FL2VA model", required=not is_local or task != "r2v")
+        ref2va_model = h3_model_name(data.get("ref2va_model") or h3_defaults.get("ref2va_model"), "Ref2VA model", required=not is_local or task == "r2v")
         text_encoder = h3_model_name(data.get("text_encoder") or h3_defaults.get("text_encoder"), "text encoder / CLIP")
         video_vae = h3_model_name(data.get("video_vae") or h3_defaults.get("video_vae"), "video VAE")
         audio_vae = h3_model_name(data.get("audio_vae") or h3_defaults.get("audio_vae"), "audio VAE")
@@ -5053,11 +5513,17 @@ async def run_h3(data: dict[str, Any]):
     if payload['pdd_enabled']:
         payload['pdd_lora'] = str(data.get('pdd_lora') or '')
     for field in ('shift_video', 'shift_audio'):
-        if field in data:
-            value = float(data[field])
-            if not math.isfinite(value) or not .01 <= value <= 100:
-                raise HTTPException(400, 'Invalid H3 sigma shift')
-            payload[field] = value
+        raw_shift = data.get(field)
+        if raw_shift in (None, ""):
+            continue
+        try:
+            value = float(raw_shift)
+        except (TypeError, ValueError):
+            value = math.nan
+        if isinstance(raw_shift, bool) or not math.isfinite(value) or not .01 <= value <= 100:
+            modality = field.removeprefix("shift_").capitalize()
+            raise HTTPException(400, f"{modality} sigma shift must be between 0.01 and 100")
+        payload[field] = value
     payload["sparse_trained_weights"] = as_bool(data.get("sparse_trained_weights"), False)
     if payload["attention"] in {"sol-attn", "sla", "vsa"}:
         if payload["attention"] == "vsa" and not payload["sparse_trained_weights"]:
@@ -5085,6 +5551,10 @@ async def run_h3(data: dict[str, Any]):
     if turbo_enabled:
         payload["turbo_lora"] = turbo_lora
         payload["turbo_strength"] = turbo_strength
+    try:
+        first_pass_steps(variant_options, steps_value, data.get('acceleration_recipe'))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     payload.update(variant_options)
     payload["diagnostic_frames"] = as_bool(data.get("diagnostic_frames"), False)
     if new_variant:
@@ -5123,6 +5593,9 @@ async def run_h3(data: dict[str, Any]):
             references = [await run_in_threadpool(h3_localize_url, p) for p in references]
             videos = [await run_in_threadpool(h3_localize_url, p) for p in videos]
             audios = [await run_in_threadpool(h3_localize_url, p) for p in audios]
+            original_video = data.get("output_video_audio") if not is_local else None
+            if original_video is not None and (type(original_video) is not int or not 1 <= original_video <= len(videos)):
+                raise ValueError("Choose a supplied video reference for original output audio")
             video_options = h3_reference_video_settings(data.get("reference_video_settings"), len(videos), duration_value)
             if new_variant or data.get('source_workflow') == 'prompt_book':
                 for i, path in enumerate(videos):
@@ -5143,11 +5616,29 @@ async def run_h3(data: dict[str, Any]):
             if not isinstance(video_audio, list):
                 raise ValueError("H3 R2VA video audio selections must be a list")
             payload["reference_video_audio"] = [as_bool(video_audio[i], True) if i < len(video_audio) else True for i in range(len(videos))]
+            passthrough_audio = data.get("passthrough_video_audio") or []
+            if passthrough_audio:
+                if not isinstance(passthrough_audio, list):
+                    raise ValueError("H3 passthrough video audio selections must be a list")
+                flags = [as_bool(passthrough_audio[i], False) if i < len(passthrough_audio) else False for i in range(len(videos))]
+                if any(flags[i] and payload["reference_video_audio"][i] for i in range(len(videos))):
+                    raise ValueError("Scene audio cannot be both a reference and the output track")
+                if any(flags):
+                    payload["passthrough_video_audio"] = flags
+            if original_video is not None:
+                index = original_video - 1
+                payload["reference_video_audio"][index] = False
+                if await run_in_threadpool(prompt_book_h3.video_has_audio, videos[index]):
+                    payload["passthrough_video_audio"] = [i == index for i in range(len(videos))]
+                else:
+                    payload["mute_output_audio"] = True
             payload["reference_video_settings"] = video_options
+            if not is_local and data.get("source_workflow") == "prompt_book" and data.get("mute_output_audio") is True:
+                payload["mute_output_audio"] = True
             payload["reference_audios"] = [await run_in_threadpool(h3_asset_payload, path, f"reference_audio_{i + 1}", effective_delivery, h3_s3) for i, path in enumerate(audios)]
             if audios:
                 payload["audio"] = payload["reference_audios"][0]
-                payload["use_reference_audio_as_output"] = as_bool(data.get("use_reference_audio_as_output"), False)
+                payload["use_reference_audio_as_output"] = original_video is None and as_bool(data.get("use_reference_audio_as_output"), False)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -5182,15 +5673,54 @@ async def run_h3(data: dict[str, Any]):
         if item.get("enabled") is False:
             continue
         try:
-            name = h3_lora_name(str(item.get("name") or ""))
+            name = (h3_model_name(item.get("name"), "local LoRA") if is_local
+                    else h3_lora_name(str(item.get("name") or "")))
+            if not name.lower().endswith('.safetensors'):
+                raise ValueError('H3 LoRAs must use the .safetensors extension')
             strength = float(item.get("strength", 1.0))
         except Exception as e:
             raise HTTPException(400, f"Invalid H3 LoRA {index + 1}: {e}") from e
         if not 0 <= strength <= 2:
             raise HTTPException(400, f"H3 LoRA strength for {name} must be between 0 and 2")
-        clean_loras.append({"name": h3_worker_lora_name(name), "strength": strength})
+        clean_loras.append({"name": name if is_local else h3_worker_lora_name(name), "strength": strength})
     loras = clean_loras
     payload["loras"] = loras
+    power_loras = data.get("power_loras") or []
+    if not isinstance(power_loras, list):
+        raise HTTPException(400, "Power LoRAs must be a JSON array")
+    clean_power_loras: list[dict[str, Any]] = []
+    for index, item in enumerate(power_loras):
+        if not isinstance(item, dict):
+            raise HTTPException(400, f"Power LoRA {index + 1} must be an object")
+        if item.get("enabled") is False:
+            continue
+        try:
+            name = (h3_model_name(item.get("name"), "local Power LoRA") if is_local
+                    else h3_lora_name(str(item.get("name") or "")))
+            if not name.lower().endswith(".safetensors"):
+                raise ValueError("Power LoRAs must use the .safetensors extension")
+            strength = float(item.get("strength", 1.0))
+        except Exception as e:
+            raise HTTPException(400, f"Invalid Power LoRA {index + 1}: {e}") from e
+        minimum = -2 if name.lower().startswith("motion_booster") else 0
+        if not minimum <= strength <= 2:
+            raise HTTPException(400, f"Power LoRA strength for {name} must be between {minimum} and 2")
+        clean_power_loras.append({"name": name if is_local else h3_worker_lora_name(name), "strength": strength})
+    payload["power_loras"] = clean_power_loras
+    payload["power_lora_balance"] = as_bool(data.get("power_lora_balance"), False)
+    try:
+        payload["refmods"] = [item for item in refmods.clean_rows(data.get("refmods") or [])
+                              if item["enabled"] and item["strength"] > 0]
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    for field, allowed in (("power_lora_quantized", {"auto", "branch", "merge"}),
+                           ("power_lora_adaln", {"auto", "strip", "off"})):
+        value = str(data.get(field) or "auto")
+        if value not in allowed:
+            raise HTTPException(400, f"Invalid {field}")
+        payload[field] = value
+    if is_local and turbo_enabled:
+        payload["turbo_lora"] = data["turbo_lora"]
     try:
         validate_attention(payload)
     except (TypeError, ValueError) as exc:
@@ -5200,13 +5730,13 @@ async def run_h3(data: dict[str, Any]):
         if not isinstance(advanced, dict):
             raise ValueError("Advanced JSON must be an object")
         protected = {
-            "context_windows", "video_decoder",
+            "context_windows", "video_decoder", *CONTEXT_DEFAULTS,
             "task", "prompt", "duration", "megapixels", "steps", "seed", "seed_random", "sampler", "scheduler", "cache_enabled", "cache_threshold",
             "attention", "pdd_enabled", "acceleration_recipe", "pdd_lora", "shift_video", "shift_audio", "sparse_keep_percent", "sparse_tau", "sparse_start_percent", "sparse_end_percent", "sparse_trained_weights", "aspect_ratio", "filename_prefix", "model", "clip", "video_vae",
             "audio_vae", "clip_projection", "turbo_enabled", "turbo_family", "turbo_lora", "turbo_strength",
-            "loras", "first_frame", "last_frame", "references", "reference_videos", "reference_video_audio", "reference_video_settings", "reference_audios", "audio",
-            "use_reference_audio_as_output", "output_upload_urls", "workflow", "output_layout", "masked_edit",
-            "workflow_variant", "output_mode", "photos", "keyframe_positions", "use_multi_image", "latent_upscale", "rtx_upscale", "use_larry", "final_megapixels", "second_pass_sigma", "pass1_split", "latent_upscale_model", "latent_upscale_precision", "diagnostic_frames",
+            "loras", "power_loras", "power_lora_balance", "power_lora_quantized", "power_lora_adaln", "refmods", "first_frame", "last_frame", "references", "reference_videos", "reference_video_audio", "passthrough_video_audio", "reference_video_settings", "reference_audios", "audio",
+            "use_reference_audio_as_output", "output_video_audio", "mute_output_audio", "output_upload_urls", "workflow", "output_layout", "masked_edit",
+            "workflow_variant", "output_mode", "photos", "keyframe_positions", "use_multi_image", "latent_upscale", "rtx_upscale", "rtx_long_edge", "use_larry", "final_megapixels", "second_pass_sigma", "second_pass_schedule", "second_pass_scheduler", "second_pass_steps", "second_pass_denoise", "pass1_split", "pass1_split_enabled", "refine_enabled", "refine_steps", "refine_start_sigma", "refine_sigmas", "latent_upscale_model", "latent_upscale_precision", "diagnostic_frames",
         }
         conflicts = sorted(protected.intersection(advanced))
         if conflicts:
@@ -5215,7 +5745,7 @@ async def run_h3(data: dict[str, Any]):
     except Exception as e:
         raise HTTPException(400, f"Invalid H3 advanced JSON: {e}") from e
 
-    if not h3_s3:
+    if not is_local and not h3_s3:
         raise HTTPException(400, "Configure the H3 S3 bucket and credentials in Settings before running so generated MP4 files can be downloaded from the network volume.")
 
     # RunPod network-volume S3 does not support presigned URLs. Have the worker
@@ -5236,7 +5766,7 @@ async def run_h3(data: dict[str, Any]):
             return "network_volume"
         return "url" if "url" in asset else ("base64" if "data" in asset else "none")
     request_body_bytes = len(json.dumps({'input': payload}, ensure_ascii=True).encode('utf-8'))
-    if request_body_bytes > H3_INLINE_BODY_BUDGET_BYTES:
+    if not is_local and request_body_bytes > H3_INLINE_BODY_BUDGET_BYTES:
         raise HTTPException(400, "H3 request is too large for RunPod's 10 MiB limit. Choose H3 Network Volume delivery or reduce the Advanced JSON/prompt size.")
     photos = payload.get('photos', [])
     debug = {
@@ -5279,11 +5809,38 @@ async def run_h3(data: dict[str, Any]):
     }
     if H3_PREVIEW.get():
         return {"endpoint_id": endpoint, "payload": payload, "debug": debug}
+    if is_local:
+        try:
+            job = await run_in_threadpool(LOCAL_COMFY.submit, payload, s.get('local_comfy') or {})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise local_submission_error(exc) from exc
+        debug.update(destination='local', output_delivery='local_comfyui', model=active_model)
+        record_job_event({'target': 'h3', 'endpoint_id': endpoint, 'job_id': job['id'], 'status': 'SUBMITTED', 'debug': debug})
+        return {'job': job, 'endpoint_id': endpoint, 'payload_keys': sorted(payload), 'debug': debug, 'payload': payload_for_inspector(payload)}
     source_token = SUBMISSION_SOURCE.set({k: data[k] for k in (
         'first_frame_path', 'last_frame_path', 'reference_paths', 'reference_video_paths',
         'reference_audio_paths', 'audio_path', 'video_path', 'image_path', 'source_workflow'
     ) if k in data})
     try:
+        if batch_mode:
+            runpod_safe_id(endpoint)
+            request_policy = policy(s)
+            if 'max_runtime_seconds' in payload:
+                request_policy['executionTimeout'] = (min(int(payload['max_runtime_seconds']), 5400) + 120) * 1000
+            body = {'input': payload, 'policy': request_policy}
+            # Reference files are retained on the mounted volume for delayed starts.
+            body['policy']['ttl'] = max(body['policy']['ttl'], 7 * 86400 * 1000)
+            try:
+                receipt = SubmissionLog(GENERATION_LOG_DIR, endpoint, body, SUBMISSION_SOURCE.get())
+                batch = await run_in_threadpool(BATCH_QUEUE.enqueue, endpoint, body)
+                job = {'id': batch['id'], 'status': 'LOCAL_DRAFT', 'batch': True}
+                receipt.finish('BATCH_DRAFT', job=job)
+            except (OSError, ValueError) as exc:
+                raise HTTPException(400, f'Could not queue batch request: {exc}') from exc
+            return {'job': job, 'batch': batch, 'endpoint_id': endpoint,
+                    'payload_keys': sorted(payload), 'debug': debug, 'payload': payload_for_inspector(payload)}
         job = await run_in_threadpool(submit, endpoint, key, payload, s)
     except HTTPException as e:
         record_job_event({"target": "h3", "endpoint_id": endpoint, "job_id": None, "status": "SUBMIT_FAILED", "payload_keys": sorted(payload.keys()), "debug": debug, "error": e.detail})
@@ -5399,6 +5956,90 @@ def recover_completed_h3_status(endpoint_id: str, job_id: str, s: dict[str, Any]
 @app.get('/api/h3/sampling')
 def h3_sampling_options():
     return H3_SAMPLING
+
+
+def batch_context(identity):
+    try:
+        row = BATCH_QUEUE.get(identity)
+        runpod_safe_id(row['endpoint_id'])
+        if row.get('remote_id'):
+            runpod_safe_id(row['remote_id'])
+        return row, monitor_settings(row['endpoint_id'])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get('/api/batches')
+def list_batches():
+    return {'items': BATCH_QUEUE.list()}
+
+
+@app.post('/api/batches/{identity}/start')
+def start_batch(identity: str):
+    row, s = batch_context(identity)
+    try:
+        return BATCH_QUEUE.start(identity, s['runpod_api_key'])
+    except (ValueError, requests.RequestException) as exc:
+        raise HTTPException(502, f'Batch start failed: {exc}. Draft is retained; check RunPod Bulk Requests before retrying.') from exc
+
+
+@app.post('/api/batches/{identity}/cancel')
+def cancel_batch(identity: str):
+    row, s = batch_context(identity)
+    try:
+        return BATCH_QUEUE.cancel(identity, s['runpod_api_key'])
+    except (ValueError, requests.RequestException) as exc:
+        raise HTTPException(502, f'Batch cancellation failed: {exc}') from exc
+
+
+@app.get('/api/batches/{identity}')
+def inspect_batch(identity: str, offset: int = 0):
+    row, s = batch_context(identity)
+    if offset < 0 or offset > 5000:
+        raise HTTPException(400, 'Invalid results offset')
+    if not row.get('remote_id'):
+        requests_page = [{'id': 'Draft request ' + str(index + 1), 'status': row['status'],
+                          **{k: body.get('input', {}).get(k) for k in ('prompt', 'seed', 'duration', 'task')}}
+                         for index, body in enumerate(row['requests']) if offset <= index < offset + 50]
+        return {'batch': BATCH_QUEUE.public(row), 'requests': requests_page,
+                'hasMore': offset + 50 < len(row['requests'])}
+    try:
+        summary = BATCH_QUEUE.remote('GET', row['endpoint_id'], s['runpod_api_key'], '/' + row['remote_id'])
+        BATCH_QUEUE.remember_status(identity, summary.get('status'))
+        page = BATCH_QUEUE.remote('GET', row['endpoint_id'], s['runpod_api_key'],
+                                  f"/{row['remote_id']}/requests?offset={offset}&limit=50")
+        return {'batch': BATCH_QUEUE.public(row) | summary, **page}
+    except requests.RequestException as exc:
+        raise HTTPException(502, f'Batch status unavailable: {exc}') from exc
+
+
+@app.post('/api/batches/{identity}/download')
+def download_batch(identity: str):
+    row, s = batch_context(identity)
+    if not row.get('remote_id'):
+        raise HTTPException(400, 'Batch has not been submitted')
+    items, errors = [], []
+    try:
+        for offset in range(0, 5000, 50):
+            page = BATCH_QUEUE.remote('GET', row['endpoint_id'], s['runpod_api_key'],
+                                      f"/{row['remote_id']}/requests?offset={offset}&limit=50")
+            for request in page.get('requests', []):
+                if request.get('status') != 'COMPLETED':
+                    continue
+                job = request.get('id', '')
+                runpod_safe_id(job)
+                output = request.get('output')
+                if isinstance(output, dict) and output.get('error'):
+                    errors.append({'job_id': job, 'error': str(output['error'])})
+                    continue
+                saved = save_outputs(job, request, s, row['endpoint_id'])
+                items.extend(output_preview_items(request, saved))
+                errors.extend(request.get('_download_errors') or [])
+            if not page.get('hasMore'):
+                break
+    except requests.RequestException as exc:
+        raise HTTPException(502, f'Batch results unavailable: {exc}. Already downloaded files are retained.') from exc
+    return {'saved_items': items, 'errors': errors}
 
 
 @app.get('/api/h3/acceleration')
@@ -5523,6 +6164,11 @@ def pod_worker_logs(pod_id: str, source: str = 'both', tail: int = 200, since: s
 
 @app.post('/api/job/{endpoint_id}/{job_id}/cancel')
 def cancel_job(endpoint_id: str, job_id: str):
+    if endpoint_id == 'local-comfy':
+        try:
+            return LOCAL_COMFY.cancel(job_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     s = monitor_settings(endpoint_id)
     runpod_safe_id(job_id)
     st = status(endpoint_id, s['runpod_api_key'], job_id)
@@ -5538,6 +6184,16 @@ def cancel_job(endpoint_id: str, job_id: str):
 
 @app.get("/api/job/{endpoint_id}/{job_id}")
 def job_status(endpoint_id: str, job_id: str):
+    if endpoint_id == 'local-comfy':
+        try:
+            row = LOCAL_COMFY.status(job_id, settings().get('output_dir') or DEFAULT_OUTPUT_DIR)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        saved = row.get('saved', [])
+        st = {'id': job_id, 'status': row['status'], 'error': row.get('error')}
+        items = [{'path': path, 'url': safe_file_url(path), 'kind': source_kind(path), 'label': 'Local ComfyUI'} for path in saved]
+        record_job_event({'target': 'status', 'endpoint_id': endpoint_id, 'job_id': job_id, 'status': row['status'], 'saved': saved, 'error': row.get('error')})
+        return {'status': st, 'saved': saved, 'saved_items': items, 'error_hints': [], 'output_summary': {'destination': 'Local ComfyUI'}}
     s = monitor_settings(endpoint_id)
     runpod_safe_id(job_id)
     key = s['runpod_api_key']
@@ -5600,7 +6256,7 @@ def composite_h3_subject(foreground: str, background: str, mask: str, run_dir: P
 
 
 @app.post("/api/samimate/composite")
-async def samimate_composite(data: dict[str, Any]):
+def samimate_composite(data: dict[str, Any]):
     try:
         run_dir = Path(data.get("run_dir") or data.get("output_dir") or next_numbered_dir(samimate_root_dir(), "SAMimate")).expanduser()
         run_dir.mkdir(parents=True, exist_ok=True)

@@ -66,7 +66,7 @@ class OutputSyncTests(unittest.TestCase):
         self.assertEqual(self.sync.snapshot()["existing"], 1)
         self.assertGreater(len(self.storage.pages), 1)
 
-    def test_resume_new_additions_and_recover_deleted_known_output(self):
+    def test_resume_new_additions_without_redownloading_deleted_output(self):
         self.storage.add("outputs/a.mp4", b"one")
         self.sync.run()
         first = Path(self.state()["files"]["outputs/a.mp4"]["path"])
@@ -76,10 +76,33 @@ class OutputSyncTests(unittest.TestCase):
         # New instance simulates a server restart and reuses its durable checkpoint.
         restarted = OutputSync(self.sync.state_path, self.sync.sources, self.sync.output_root, {".mp4"})
         restarted.run()
-        self.assertTrue(first.exists())
+        self.assertFalse(first.exists())
+        self.assertEqual(self.storage.downloads.count("outputs/a.mp4"), 1)
         self.assertNotIn("outputs/old.mp4", self.storage.downloads)
         self.assertIn("outputs/b.mp4", self.storage.downloads)
-        self.assertEqual(restarted.snapshot()["downloaded"], 2)
+        self.assertEqual(restarted.snapshot()["downloaded"], 1)
+
+    def test_moved_output_is_not_downloaded_but_new_version_is(self):
+        self.storage.add("outputs/a.mp4", b"one")
+        self.sync.run()
+        first = Path(self.state()["files"]["outputs/a.mp4"]["path"])
+        first.rename(self.root / "moved.mp4")
+        self.sync.run()
+        self.assertEqual(len(self.storage.downloads), 1)
+        self.storage.add("outputs/a.mp4", b"updated")
+        self.sync.run()
+        self.assertEqual(len(self.storage.downloads), 2)
+
+    def test_recovery_layout(self):
+        self.sync.extensions.add(".json")
+        for ext in (".mp4", ".png", ".json"):
+            self.storage.add("outputs/a" + ext, ext.encode())
+        self.sync.run()
+        for key, record in self.state()["files"].items():
+            ext = Path(key).suffix
+            folder = {".png": "PNG", ".json": "JSON"}.get(ext)
+            expected = self.root / "local" / "recovered"
+            self.assertEqual(Path(record["path"]).parent, expected / folder if folder else expected)
 
     def test_failure_keeps_checkpoint_cleans_partial_and_retries(self):
         self.storage.add("outputs/a.mp4", b"complete output")

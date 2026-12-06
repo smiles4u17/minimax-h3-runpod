@@ -30,22 +30,26 @@ def recipe(data):
                   steps=8 if mode == 'pdd8' else 4, pdd_enabled=mode == 'pdd8',
                   model=BASE_MODELS[task], **{('ref2va_model' if task == 'r2v' else 'fl2va_model'): BASE_MODELS[task]})
     if mode == 'pdd8':
-        result.update(pdd_lora='H3/' + PDD_FILES[task], attention_profile='custom', shift_video=12., shift_audio=3.,
+        result.update(pdd_lora='H3/' + PDD_FILES[task], attention_profile='custom',
                       attention=data.get('attention') or 'auto')
         if result.get('latent_upscale', True) and int(result.get('second_pass_sigma', 2)) == 4:
             raise ValueError('PDD uses an exact complete first pass; select a low-noise refinement sigma option')
-        result['pass1_split'] = 8
+        if 'pass1_split_enabled' not in data:
+            result['pass1_split'] = 8
     else:
         result.update(attention='sla', attention_profile='sla', sparse_trained_weights=True,
-                      sparse_keep_percent=15., sparse_start_percent=0., sparse_end_percent=1.,
-                      shift_video=6., shift_audio=3.)
+                      sparse_keep_percent=15., sparse_start_percent=0., sparse_end_percent=1.)
         loras = [dict(x) for x in result.get('loras', []) if isinstance(x, dict)
                  and str(x.get('name', '')).replace('\\', '/').split('/')[-1] != SLA_ADAPTER]
         loras.append({'name': 'H3/' + SLA_ADAPTER, 'strength': 1., 'enabled': True})
         result['loras'] = loras
-        result['pass1_split'] = 4
+        if 'pass1_split_enabled' not in data:
+            result['pass1_split'] = 4
         if int(result.get('second_pass_sigma', 2)) == 4:
             raise ValueError('SLA uses a complete four-step first pass; select low-noise refinement')
+    for field, default in (("shift_video", 12.0 if mode == "pdd8" else 6.0), ("shift_audio", 3.0)):
+        if result.get(field) in (None, ""):
+            result[field] = default
     return result
 
 

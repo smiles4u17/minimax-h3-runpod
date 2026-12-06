@@ -14,6 +14,31 @@ import prompt_book_h3
 
 
 class PromptBookH3Tests(unittest.TestCase):
+    def test_girl_refmods_reach_prompt_and_worker_without_duplicate_application(self):
+        name = 'a' * 64 + '__Teals2.safetensors'
+        rows = [{'name': name, 'label': 'Teals2', 'description': 'A brunette actress.',
+                 'strength': .8, 'copies': 2, 'enabled': True}]
+        request, _ = prompt_book_h3.build_prompt_book_h3_request(
+            {'workflow_id': 'ours', 'subject_id': 'ada', 'video_id': 'clip',
+             'refmod_assignments': {'ada': rows}}, catalog=self.catalog(),
+            baked={'prompt': 'subject_definitions:\n<Subject 1> is the replacement actress.\nsummary:\nReplace <Subject 3> with <Subject 1>.'})
+        self.assertEqual(request['refmods'], rows)
+        self.assertIn('"Teals2": A brunette actress.', request['prompt'])
+        self.assertIn('Replace <Subject 3> with <Teals2>.', request['prompt'])
+        self.assertNotIn('<Subject 1>', request['prompt'])
+
+    def test_basic_second_pass_controls_reach_worker_request(self):
+        request, _ = prompt_book_h3.build_prompt_book_h3_request(
+            {'workflow_id': 'ours', 'subject_id': 'ada', 'video_id': 'clip',
+             'second_pass_schedule': 'basic', 'second_pass_scheduler': 'linear_quadratic',
+             'second_pass_steps': 6, 'second_pass_denoise': .3, 'pass1_split_enabled': False},
+            catalog=self.catalog(), baked={'prompt': 'A subject in the scene.'})
+        self.assertEqual(request['second_pass_schedule'], 'basic')
+        self.assertEqual(request['second_pass_scheduler'], 'linear_quadratic')
+        self.assertEqual(request['second_pass_steps'], 6)
+        self.assertEqual(request['second_pass_denoise'], .3)
+        self.assertFalse(request['pass1_split_enabled'])
+
     def test_explicit_pdd_recipe_uses_ref_heads_and_keeps_upscale(self):
         request, _ = prompt_book_h3.build_prompt_book_h3_request(
             {'workflow_id': 'ours', 'subject_id': 'ada', 'video_id': 'clip',
@@ -150,9 +175,18 @@ class PromptBookH3Tests(unittest.TestCase):
         self.assertEqual(trimmed["duration"], 8)
         self.assertEqual(trimmed["reference_video_settings"][0]["start_frame"], 48)
         self.assertEqual(trimmed["reference_video_settings"][0]["force_rate"], 24)
-        self.assertEqual(trimmed["reference_video_audio"], [True])
+        self.assertEqual(trimmed["scene_audio_mode"], "passthrough")
+        self.assertEqual(trimmed["reference_video_audio"], [False])
+        self.assertEqual(trimmed["passthrough_video_audio"], [True])
         self.assertEqual(trimmed["audio_vae"], "minimax_h3_audio_vae_fp32.safetensors")
         self.assertFalse(trimmed["use_reference_audio_as_output"])
+        referenced, _ = prompt_book_h3.build_prompt_book_h3_request(
+            {"workflow_id": "ours", "subject_id": "ada", "video_id": "clip", "scene_audio_mode": "reference"},
+            catalog=self.catalog(),
+            baked={"prompt": "Completely replace <Subject 3> with <Subject 1>."},
+        )
+        self.assertEqual(referenced["reference_video_audio"], [True])
+        self.assertEqual(referenced["passthrough_video_audio"], [])
         explicit, explicit_meta = prompt_book_h3.build_prompt_book_h3_request(
             {"workflow_id": "ours", "subject_id": "ada", "video_id": "clip", "duration": 5, "trim_start": 2},
             catalog=self.catalog(),
@@ -187,7 +221,7 @@ class PromptBookH3Tests(unittest.TestCase):
         self.assertEqual(request["prompt"], "Edited prompt")
         self.assertEqual(request["steps"], 8)
         self.assertEqual(request["pass1_split"], 7)
-        self.assertEqual(request["second_pass_sigma"], 2)
+        self.assertEqual(request["second_pass_sigma"], 1)
         self.assertFalse(request["turbo_enabled"])
         self.assertEqual(request["duration"], 6.2)
         self.assertFalse(meta["duration_clamped"])
@@ -229,15 +263,29 @@ class PromptBookH3Tests(unittest.TestCase):
             request, _ = prompt_book_h3.build_prompt_book_h3_request(
                 {"subject_id": "ada", "video_id": "clip"}, catalog=catalog, baked={"prompt": "Test prompt"})
         self.assertEqual(request["reference_video_audio"], [False])
+        self.assertEqual(request["scene_audio_mode"], "passthrough")
+        self.assertEqual(request["passthrough_video_audio"], [])
+        self.assertTrue(request["mute_output_audio"])
 
     def test_native_runtime_options_override_inherited_values(self):
         request, _ = prompt_book_h3.build_prompt_book_h3_request(
             {"subject_id": "ada", "video_id": "clip", "context_windows": True,
-             "video_decoder": "sol_fp16", "h3_generation": {
-                 "context_windows": False, "video_decoder": "original"}},
+             "context_length": 107, "context_overlap": 22,
+             "text_encoder": "chosen-encoder.safetensors", "video_vae": "chosen-video.safetensors",
+             "audio_vae": "chosen-audio.safetensors",
+             "video_decoder": "sol_fp16", "shift_video": 7.25, "shift_audio": None,
+             "h3_generation": {
+                 "context_windows": False, "video_decoder": "original",
+                 "shift_video": 12, "shift_audio": 3}},
             catalog=self.catalog(), baked={"prompt": "A toy robot"})
         self.assertTrue(request["context_windows"])
+        self.assertEqual((request["context_length"], request["context_overlap"]), (107, 22))
+        self.assertEqual(request["text_encoder"], "chosen-encoder.safetensors")
+        self.assertEqual(request["video_vae"], "chosen-video.safetensors")
+        self.assertEqual(request["audio_vae"], "chosen-audio.safetensors")
         self.assertEqual(request["video_decoder"], "sol_fp16")
+        self.assertEqual(request["shift_video"], 7.25)
+        self.assertNotIn("shift_audio", request)
 
     def test_main_h3_generation_is_inherited_without_stale_references(self):
         main = {
@@ -253,13 +301,17 @@ class PromptBookH3Tests(unittest.TestCase):
             "attention": "native", "seed_random": False, "seed": 12345,
             "loras": [{"name": "first.safetensors", "strength": 0.5},
                       {"name": "H3/shared.safetensors", "strength": 0.7}],
+            "power_loras": [{"name": "old-patch.safetensors", "strength": 1.0}],
+            "power_lora_balance": True,
             "prompt": "Stale H3 prompt", "photo_paths": ["stale.jpg"],
             "reference_video_paths": ["stale.mp4"],
         }
         request, meta = prompt_book_h3.build_prompt_book_h3_request(
             {"subject_id": "ada", "video_id": "clip", "h3_generation": main,
              "loras": [{"name": "SHARED.safetensors", "strength": 0.9},
-                       {"name": "extra.safetensors", "strength": 0.8}]},
+                       {"name": "extra.safetensors", "strength": 0.8}],
+             "power_loras": [{"name": "book-patch.safetensors", "strength": 0.6}],
+             "power_lora_balance": False},
             catalog=self.catalog(), baked={"prompt": "Baked from Prompt Book"})
         for field in ("steps", "sampler", "scheduler", "ref2va_model", "text_encoder",
                       "video_vae", "audio_vae", "megapixels", "final_megapixels",
@@ -271,6 +323,8 @@ class PromptBookH3Tests(unittest.TestCase):
         self.assertEqual(request["photo_paths"][0], r"C:\stills\ada.jpg")
         self.assertEqual(request["reference_video_paths"], [r"C:\clips\clip.mp4"])
         self.assertEqual(len(request["loras"]), 3)
+        self.assertEqual(request["power_loras"], [{"name": "book-patch.safetensors", "strength": 0.6}])
+        self.assertFalse(request["power_lora_balance"])
         self.assertEqual(request["loras"][1], {"name": "SHARED.safetensors", "strength": 0.9})
         self.assertEqual(meta["model"], "my-working-ref2v.safetensors")
         self.assertEqual(meta["workflow_id"], "main_h3")
@@ -490,9 +544,18 @@ class PromptBookH3Tests(unittest.TestCase):
                     "aspect_ratio": "9:16 (Portrait Widescreen)",
                     "loras": [{"name": "extra.safetensors", "strength": 0.8}],
                 })
+            with mock.patch.object(prompt_book_h3, "video_has_audio", return_value=True):
+                passed = self.client.post("/api/run/prompt-book", json={
+                    "settings": settings, "subject_id": "ada", "video_id": "clip",
+                    "h3_generation": main, "duration": 2, "scene_audio_mode": "passthrough",
+                })
+                generated = self.client.post("/api/run/prompt-book", json={
+                    "settings": settings, "subject_id": "ada", "video_id": "clip",
+                    "h3_generation": main, "duration": 2, "scene_audio_mode": "reference",
+                })
         self.assertEqual(normal.status_code, 200, normal.text)
         self.assertEqual(book.status_code, 200, book.text)
-        self.assertEqual(len(submitted), 2)
+        self.assertEqual(len(submitted), 4)
         for field in ("task", "workflow_variant", "model", "clip", "video_vae", "audio_vae",
                       "sampler", "scheduler", "steps", "pass1_split", "second_pass_sigma",
                       "latent_upscale", "rtx_upscale", "megapixels", "final_megapixels",
@@ -504,6 +567,12 @@ class PromptBookH3Tests(unittest.TestCase):
             {"name": "H3/main.safetensors", "strength": 0.6},
             {"name": "H3/extra.safetensors", "strength": 0.8},
         ])
+        self.assertEqual(passed.status_code, 200, passed.text)
+        self.assertEqual(generated.status_code, 200, generated.text)
+        self.assertEqual(submitted[2]["passthrough_video_audio"], [True])
+        self.assertEqual(submitted[2]["reference_video_audio"], [False])
+        self.assertNotIn("passthrough_video_audio", submitted[3])
+        self.assertEqual(submitted[3]["reference_video_audio"], [True])
 
     def test_beta5_separate_turbo_is_rejected_for_h3_but_disabled_for_prompt_book(self):
         settings = {

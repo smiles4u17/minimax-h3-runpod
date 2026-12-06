@@ -17,7 +17,7 @@
     if(current)return;
     try{if(!saved?.endpoint||!saved?.job){const history=await api('/api/jobs/history');const latest=(history.items||[]).find(j=>j.target==='h3'&&j.endpoint_id&&j.job_id);if(!latest||current)return;saved={endpoint:latest.endpoint_id,job:latest.job_id}}
     const r=await api(`/api/job/${encodeURIComponent(saved.endpoint)}/${encodeURIComponent(saved.job)}`);if(current)return;if(['COMPLETED','FAILED','CANCELLED','TIMED_OUT'].includes(r.status.status)){localStorage.removeItem(key);return}watch(saved.endpoint,saved.job,'h3')}
-    catch(e){log('Could not restore H3 job controls: '+e.message)}
+    catch(e){if(/404|not found/i.test(e.message||'')){localStorage.removeItem(key);return}log('Could not restore H3 job controls: '+e.message)}
   },{once:true});
 })();
 

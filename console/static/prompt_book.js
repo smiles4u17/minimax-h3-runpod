@@ -1,8 +1,10 @@
-let PB = {catalog: null, subject: '', subjectB: '', video: '', family: '', subjectFolder: '', sceneFolder: 'inspected', dirty: false, aspectTouched: false, durationTouched: false, startTouched: false, syncing: false};
+let PB = {catalog: null, subject: '', subjectB: '', video: '', family: '', person: '', subjectFolder: '', sceneFolder: 'inspected', dirty: false, aspectTouched: false, aspectSceneId: '', durationTouched: false, startTouched: false, syncing: false};
 const PB_ASPECTS = [[1, 1, '1:1 (Square)'], [2, 3, '2:3 (Portrait Photo)'], [3, 2, '3:2 (Photo)'], [3, 4, '3:4 (Portrait Standard)'], [4, 3, '4:3 (Standard)'], [9, 16, '9:16 (Portrait Widescreen)'], [16, 9, '16:9 (Widescreen)'], [21, 9, '21:9 (Ultrawide)']];
 const PB_GENERATION_STORE = 'prompt-book-h3-generation-v1';
 const PB_DEFAULT_MODEL = '10Eros_Max_h3_TURBO-hybrid_beta5.safetensors';
-const PB_GENERATION_FIELDS = ['context_windows', 'video_decoder', 'aspect_ratio', 'model', 'sampler', 'scheduler', 'steps', 'pass1_split', 'second_pass_sigma', 'megapixels', 'latent_upscale', 'latent_upscale_model', 'final_megapixels', 'rtx_upscale', 'diagnostic_frames', 'seed_random', 'seed', 'attention', 'attention_profile', 'cache_enabled', 'cache_threshold', 'reference_resolution', 'acceleration_recipe'];
+const PB_DEFAULT_ENCODER = 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors';
+const PB_DEFAULT_AUDIO_VAE = 'minimax_h3_audio_vae_fp32.safetensors';
+const PB_GENERATION_FIELDS = ['context_windows', 'context_length', 'context_overlap', 'context_fuse_method', 'context_freenoise', 'context_split_conds', 'aspect_ratio', 'model', 'text_encoder', 'audio_vae', 'sampler', 'scheduler', 'shift_video', 'shift_audio', 'steps', ...H3_REFINEMENT_FIELDS, 'megapixels', 'latent_upscale', 'latent_upscale_model', 'final_megapixels', 'rtx_upscale', 'rtx_long_edge', 'diagnostic_frames', 'seed_random', 'seed', 'attention', 'attention_profile', 'cache_enabled', 'cache_threshold', 'reference_resolution', 'acceleration_recipe', 'scene_audio_mode'];
 
 function pbEsc(value) {
   return String(value || '').replace(/[&<>"']/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
@@ -26,7 +28,7 @@ function pbRenderLoras() {
   if (!box) return;
   const items = pbLoras();
   box.innerHTML = items.length
-    ? items.map((item, index) => `<div class="h3LoraActiveRow"><label class="loraToggle"><input type="checkbox" role="switch" ${item.enabled !== false ? 'checked' : ''} data-pb-lora-enabled="${index}"> On</label><span><strong>${pbEsc(item.name.split('/').pop().replace(/\.safetensors$/i, ''))}</strong><small>${pbEsc(item.name)}</small></span><label>Strength<input type="number" min="0" max="2" step="0.05" value="${Number(item.strength ?? 1)}" data-pb-lora-strength="${index}"></label><button type="button" data-pb-lora-remove="${index}">Remove</button></div>`).join('')
+    ? items.map((item, index) => `<div class="h3LoraActiveRow"><label class="loraToggle h3Switch"><input type="checkbox" role="switch" ${item.enabled !== false ? 'checked' : ''} data-pb-lora-enabled="${index}"> On</label><span><strong>${pbEsc(item.name.split('/').pop().replace(/\.safetensors$/i, ''))}</strong><small>${pbEsc(item.name)}</small></span><label>Strength<input type="number" min="0" max="2" step="0.05" value="${Number(item.strength ?? 1)}" data-pb-lora-strength="${index}"></label><button type="button" data-pb-lora-move="${index}">Move to Power</button><button type="button" data-pb-lora-remove="${index}">Remove</button></div>`).join('')
     : '<span class="loraEmpty">No active Prompt Book LoRAs</span>';
 }
 
@@ -124,6 +126,7 @@ async function pbLoadCatalog() {
   try {
     if (status) status.textContent = 'Loading prompt book...';
     PB.catalog = await api('/api/prompt-book/catalog');
+    if (typeof pbRenderRefmodGirls === 'function') pbRenderRefmodGirls();
     pbRenderFolders();
     pbRenderSubjects();
     pbRenderScenes();
@@ -186,11 +189,169 @@ function pbTile(row, kind) {
   return button;
 }
 
+function pbPersonKey(row) {
+  return row.person_id || row.id;
+}
+
+function pbLooks(key) {
+  return (PB.catalog?.subjects || []).filter(row => pbPersonKey(row) === key);
+}
+
+function pbPersonLabel(looks) {
+  const pid = looks.find(row => row.person_id)?.person_id || '';
+  if (pid) {
+    const person = (PB.catalog.people || []).find(item => item.id === pid);
+    if (person?.label) return person.label;
+  }
+  return looks[0]?.label || '';
+}
+
+function pbMoveChoices(filter) {
+  const query = filter.trim().toLowerCase();
+  const people = (PB.catalog?.people || []).map(item => ({id: item.id, label: item.label}));
+  const solos = (PB.catalog?.subjects || []).filter(row => !row.person_id).map(row => ({id: row.id, label: row.label}));
+  const items = [...people, ...solos].sort((a, b) => a.label.localeCompare(b.label));
+  return query ? items.filter(item => item.label.toLowerCase().includes(query)) : items;
+}
+
+function pbFillMoveSelect(select, filter) {
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = '<option value="">Move a look into…</option><option value="__solo">Its own folder</option><option value="__new">New girl…</option>';
+  for (const item of pbMoveChoices(filter)) {
+    const option = document.createElement('option');
+    option.value = item.id;
+    option.textContent = item.label;
+    select.appendChild(option);
+  }
+  if ([...select.options].some(option => option.value === current)) select.value = current;
+}
+
 function pbRenderSubjects() {
   const box = $('pb_subjects');
   if (!box || !PB.catalog) return;
   box.innerHTML = '';
-  for (const row of pbFiltered('subject')) box.appendChild(pbTile(row, 'subject'));
+  const seen = new Set();
+  for (const row of pbFiltered('subject')) {
+    const key = pbPersonKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const looks = pbLooks(key);
+    const cover = looks.find(item => item.id === PB.subject) || looks.find(item => item.id === PB.subjectB) || looks[0];
+    const tile = pbTile({...cover, label: pbPersonLabel(looks)}, 'subject');
+    tile.dataset.id = key;
+    if (looks.some(item => item.id === PB.subject)) tile.classList.add('on');
+    if (looks.some(item => item.id === PB.subjectB)) tile.classList.add('onb');
+    if (looks.length > 1) {
+      let meta = tile.querySelector('.pbMeta');
+      if (!meta) {
+        meta = document.createElement('div');
+        meta.className = 'pbMeta';
+        tile.querySelector('.pbCap')?.appendChild(meta);
+      }
+      meta.textContent = `${looks.length} looks`;
+    }
+    box.appendChild(tile);
+  }
+  pbRenderLookPanel();
+}
+
+function pbRenderLookPanel() {
+  const panel = $('pb_look_panel');
+  const layout = $('pb_subject_layout');
+  if (!panel || !layout || !PB.catalog) return;
+  const looks = PB.person ? pbLooks(PB.person) : [];
+  if (!looks.length) {
+    panel.hidden = true;
+    panel.innerHTML = '';
+    layout.classList.remove('open');
+    if (PB.person) PB.person = '';
+    return;
+  }
+  panel.hidden = false;
+  layout.classList.add('open');
+  const filter = '';
+  panel.innerHTML = `
+    <div class="pbSceneHead">
+      <div><h4>${pbEsc(pbPersonLabel(looks))}</h4><p>${looks.length} look${looks.length === 1 ? '' : 's'}</p></div>
+      <button type="button" data-pb-close>Close</button>
+    </div>
+    <div class="pbMoveRow">
+      <input id="pb_person_name" value="${pbEsc(pbPersonLabel(looks))}" aria-label="Girl name">
+      <button type="button" data-rename-person>Rename</button>
+    </div>
+    <div class="pbMoveRow">
+      <input id="pb_move_filter" placeholder="Find a girl" value="${pbEsc(filter)}">
+      <select id="pb_move_target"></select>
+    </div>`;
+  pbFillMoveSelect($('pb_move_target'), filter);
+  for (const row of looks) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pbSpanCard' + (row.id === PB.subject ? ' on' : '') + (row.id === PB.subjectB ? ' onb' : '');
+    button.dataset.look = row.id;
+    const image = row.thumb
+      ? `<img src="/api/prompt-book/media/subject/${encodeURIComponent(row.thumb)}" alt="">`
+      : '<img alt="">';
+    const detail = (row.identity || '').replace(/^Preserve her facial identity,?\s*/i, '');
+    button.innerHTML = `${image}<div class="pbSpanBody"><div class="pbSpanLabel">${pbEsc(row.label)}${row.pair ? ' · pair' : ''}</div><div class="pbSpanAction">${pbEsc(detail)}</div><span class="pbLookMove" data-move-look="${pbEsc(row.id)}">Move</span></div>`;
+    panel.appendChild(button);
+  }
+}
+
+function pbOpenPerson(key) {
+  const looks = pbLooks(key);
+  if (!looks.length) return;
+  PB.person = key;
+  const staying = looks.some(row => row.id === PB.subject || row.id === PB.subjectB);
+  if (staying) pbRenderSubjects();
+  else pbPickSubject(looks[0].id);
+}
+
+async function pbRenamePerson() {
+  const label = ($('pb_person_name')?.value || '').trim();
+  if (!label || !PB.person) return;
+  const person = PB.person;
+  try {
+    await api('/api/prompt-book/subject-person-name', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: person, label}),
+    });
+    await pbLoadCatalog();
+    PB.person = person;
+    pbRenderSubjects();
+  } catch (error) {
+    const status = $('promptbook_status');
+    if (status) status.textContent = error.message;
+  }
+}
+
+async function pbMoveLook(subjectId) {
+  const select = $('pb_move_target');
+  const target = select?.value || '';
+  if (!target) return;
+  let label = '';
+  let personTarget = target;
+  if (target === '__new') {
+    label = window.prompt('Girl name') || '';
+    if (!label.trim()) return;
+    personTarget = '';
+  }
+  try {
+    const result = await api('/api/prompt-book/subject-person', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: subjectId, target: personTarget === '__solo' ? '' : personTarget, label}),
+    });
+    PB.person = result.person_id || subjectId;
+    await pbLoadCatalog();
+    PB.person = result.person_id || subjectId;
+    pbRenderSubjects();
+  } catch (error) {
+    const status = $('promptbook_status');
+    if (status) status.textContent = error.message;
+  }
 }
 
 function pbRoot(row, byId) {
@@ -331,6 +492,7 @@ function pbPickSubject(id) {
   }
   PB.dirty = false;
   pbRenderSubjects();
+  if (typeof pbRenderRefmodGirls === 'function') pbRenderRefmodGirls();
   pbBake(true);
 }
 
@@ -435,7 +597,12 @@ function pbPickScene(id) {
   PB.video = id;
   PB.dirty = false;
   const scene = (PB.catalog?.videos || []).find(row => row.id === id);
-  if (scene && !PB.aspectTouched) set('pb_aspect_ratio', pbNearestAspect(scene.width, scene.height));
+  if (scene && !(PB.aspectTouched && PB.aspectSceneId === id)) {
+    set('pb_aspect_ratio', pbNearestAspect(scene.width, scene.height));
+    PB.aspectTouched = false;
+    PB.aspectSceneId = '';
+    pbSaveGeneration();
+  }
   pbRenderScenes();
   const all = PB.catalog?.videos || [];
   const byId = new Map(all.map(row => [row.id, row]));
@@ -497,29 +664,44 @@ function pbGenerationNumber(id, label, low, high, whole = false) {
 }
 
 
+function pbVideoVaeSettings() {
+  const settings = h3VideoVaeSettings(val('pb_video_vae_choice') || 'sol_int8', PB.videoVaeEncoder);
+  PB.videoVaeEncoder = settings.video_vae;
+  return settings;
+}
+
 function pbGenerationSettings() {
   const steps = pbGenerationNumber('pb_steps', 'Steps', 1, 1000, true);
   const latent = pbChecked('pb_latent_upscale');
-  const second = latent ? pbGenerationNumber('pb_second_pass_sigma', 'Second-pass sigmas', 1, 5, true) : 1;
-  const split = latent && second === 4 ? pbGenerationNumber('pb_pass1_split', 'First-pass sigma split', 1, steps, true) : steps;
-  if (latent && split === steps && second === 4)
-    throw new Error('Remaining sigmas require a first-pass split below the step count.');
+  const refine = h3RefinementSettings('pb');
+  if (latent && refine.second_pass_schedule === 'sigmas' && refine.second_pass_sigma === 4 && (!refine.pass1_split_enabled || refine.pass1_split >= steps))
+    throw new Error('Remaining sigmas require an enabled first-pass split below the step count.');
+  if (latent && refine.second_pass_schedule === 'basic') {
+    refine.second_pass_steps = pbGenerationNumber('pb_second_pass_steps', 'Second-pass steps', 1, 1000, true);
+    refine.second_pass_denoise = pbGenerationNumber('pb_second_pass_denoise', 'Second-pass denoise', .001, 1);
+  }
   const sampler = val('pb_sampler').trim();
   const scheduler = val('pb_scheduler').trim();
   if (!sampler || sampler === 'h3_turbo') throw new Error('Choose a non-Turbo sampler for Prompt Book.');
   if (!scheduler) throw new Error('Choose a scheduler for Prompt Book.');
   const random = pbChecked('pb_seed_random') || val('pb_seed').trim() === '';
   return {
-    context_windows: pbChecked('pb_context_windows'),
-    video_decoder: val('pb_video_decoder') || 'sol_int8',
+    context_windows: latent && pbChecked('pb_context_windows'),
+    ...h3ContextSettings('pb'),
+    ...pbVideoVaeSettings(),
     ref2va_model: val('pb_model').trim() || PB_DEFAULT_MODEL,
-    steps, sampler, scheduler, pass1_split: split, second_pass_sigma: second,
+    text_encoder: val('pb_text_encoder') || PB_DEFAULT_ENCODER,
+    audio_vae: val('pb_audio_vae') || PB_DEFAULT_AUDIO_VAE,
+    shift_video: val('pb_shift_video') ? pbGenerationNumber('pb_shift_video', 'Video sigma shift', 0.01, 100) : undefined,
+    shift_audio: val('pb_shift_audio') ? pbGenerationNumber('pb_shift_audio', 'Audio sigma shift', 0.01, 100) : undefined,
+    steps, sampler, scheduler, ...refine,
     megapixels: pbGenerationNumber('pb_megapixels', 'First-pass size', 0.2, 2),
     latent_upscale: latent,
     latent_upscale_model: val('pb_latent_upscale_model') || 'minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors',
     latent_upscale_precision: 'auto',
     final_megapixels: latent ? pbGenerationNumber('pb_final_megapixels', 'Final size', 0.2, 2) : 0.9,
     rtx_upscale: pbChecked('pb_rtx_upscale'),
+    rtx_long_edge: $('pb_rtx_long_edge') ? pbGenerationNumber('pb_rtx_long_edge', 'RTX output long edge', 256, 4096, true) : 1920,
     reference_resolution: val('pb_reference_resolution') || 'generation',
     diagnostic_frames: pbChecked('pb_diagnostic_frames'),
     seed_random: random,
@@ -527,13 +709,18 @@ function pbGenerationSettings() {
     attention: val('pb_attention') || 'auto',
     cache_enabled: pbChecked('pb_cache_enabled'),
     cache_threshold: pbChecked('pb_cache_enabled') ? pbGenerationNumber('pb_cache_threshold', 'Cache threshold', 0, 1) : 0.18,
+    scene_audio_mode: val('pb_scene_audio_mode') === 'reference' ? 'reference' : 'passthrough',
   };
 }
 
 function pbUpdateGenerationControls() {
   const latent = pbChecked('pb_latent_upscale');
-  for (const id of ['pb_pass1_split', 'pb_second_pass_sigma', 'pb_final_megapixels', 'pb_latent_upscale_model']) if ($(id)) $(id).disabled = !latent;
-  if ($('pb_pass1_split') && val('pb_second_pass_sigma') !== '4') $('pb_pass1_split').disabled = true;
+  const contextToggle = $('pb_context_windows');
+  if (contextToggle) contextToggle.disabled = !latent;
+  for (const input of $('pb_context_options')?.querySelectorAll('input, select') || [])
+    input.disabled = !latent || !contextToggle?.checked;
+  for (const id of ['pb_final_megapixels', 'pb_latent_upscale_model']) if ($(id)) $(id).disabled = !latent;
+  syncH3RefinementControls('pb',latent);
   if ($('pb_seed')) $('pb_seed').disabled = pbChecked('pb_seed_random');
   if ($('pb_cache_threshold')) $('pb_cache_threshold').disabled = !pbChecked('pb_cache_enabled');
   pbH3Summary();
@@ -541,33 +728,82 @@ function pbUpdateGenerationControls() {
 
 function pbRestoreGeneration() {
   try {
-    const saved = JSON.parse(localStorage.getItem(PB_GENERATION_STORE) || '{}');
-    PB.aspectTouched = saved.aspect_explicit === true;
-    if (Array.isArray(saved.loras)) set('pb_loras', JSON.stringify(saved.loras));
-    for (const name of PB_GENERATION_FIELDS) {
-      const element = $('pb_' + name);
-      if (!element || !Object.hasOwn(saved, name)) continue;
-      if (element.type === 'checkbox') element.checked = saved[name] === true;
-      else {
-        const choice = String(saved[name]);
-        if (element.tagName === 'SELECT' && !Array.from(element.options).some(option => option.value === choice))
-          element.add(new Option(choice, choice));
-        element.value = choice;
-      }
-    }
+    const saved=JSON.parse(localStorage.getItem(PB_GENERATION_STORE) || '{}');
+    pbApplyGenerationSettings(saved);
   } catch (error) {
     log('Prompt Book generation settings could not be restored: ' + error.message);
   }
 }
 
-function pbSaveGeneration() {
-  const saved = {aspect_explicit: PB.aspectTouched, loras: pbLoras()};
+function pbApplyGenerationSettings(saved) {
+  PB.aspectTouched = saved.aspect_explicit === true;
+  PB.aspectSceneId = PB.aspectTouched ? String(saved.aspect_scene_id || '') : '';
+  saved = {...saved, text_encoder:saved.text_encoder || PB_DEFAULT_ENCODER,
+    audio_vae:saved.audio_vae || PB_DEFAULT_AUDIO_VAE};
+  if(!Object.hasOwn(saved,'pass1_split_enabled'))setChk('pb_pass1_split_enabled',saved.second_pass_schedule!=='basic'&&Number(saved.second_pass_sigma)===4);
+  if (Array.isArray(saved.loras)) set('pb_loras', JSON.stringify(saved.loras));
+  if(typeof setPowerLoras==='function')setPowerLoras('pb',saved.power_loras||[],saved.power_lora_balance?'balanced':'manual',saved.power_lora_quantized||'auto',saved.power_lora_adaln||'auto');
+  PB.videoVaeEncoder = h3NativeVideoVae(saved.video_vae) ? saved.video_vae : H3_DEFAULT_VIDEO_VAE;
+  const videoVae = $('pb_video_vae_choice');
+  if (videoVae) {
+    const selection = saved.video_decoder === 'original' ? PB.videoVaeEncoder :
+      Object.hasOwn(H3_SOL_VAE_CHOICES, saved.video_decoder) ? saved.video_decoder : 'sol_int8';
+    fillH3VideoVaeChoices(videoVae, Array.from(videoVae.options, option => option.value), selection);
+  }
+  for (const name of PB_GENERATION_FIELDS) {
+    const element = $('pb_' + name);
+    if (!element || !Object.hasOwn(saved, name)) continue;
+    if (element.type === 'checkbox') element.checked = saved[name] === true;
+    else {
+      const choice = String(saved[name]);
+      if (element.tagName === 'SELECT' && !Array.from(element.options).some(option => option.value === choice))
+        element.add(new Option(choice, choice));
+      element.value = choice;
+    }
+  }
+}
+
+function pbCaptureGenerationSettings() {
+  const saved = {aspect_explicit: PB.aspectTouched, aspect_scene_id: PB.aspectSceneId, loras: pbLoras(), ...(typeof powerLoraOptions==='function'?powerLoraOptions('pb'):{}), ...pbVideoVaeSettings()};
   for (const name of PB_GENERATION_FIELDS) {
     const element = $('pb_' + name);
     if (element) saved[name] = element.type === 'checkbox' ? element.checked : element.value;
   }
-  try { localStorage.setItem(PB_GENERATION_STORE, JSON.stringify(saved)); } catch {}
+  return saved;
+}
+
+function pbSaveGeneration() {
+  try { localStorage.setItem(PB_GENERATION_STORE, JSON.stringify(pbCaptureGenerationSettings())); } catch {}
   pbUpdateGenerationControls();
+}
+
+async function pbSaveGenerationPreset() {
+  const name = window.prompt('Save Prompt Book preset as:', val('promptbook_preset_select'))?.trim();
+  if (!name) return;
+  if (window.PRESETS?.promptbook?.[name] && !window.confirm('Replace preset "' + name + '"?')) return;
+  try {
+    pbGenerationSettings();
+    const settings = {...pbCaptureGenerationSettings(), duration: val('pb_duration')};
+    const result = await api('/api/presets', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({tab:'promptbook', name, settings})});
+    await loadPresets();
+    set('promptbook_preset_select', result.name);
+    log('Saved Prompt Book preset: ' + result.name);
+  } catch (error) { alert(error.message); }
+}
+
+function pbLoadGenerationPreset() {
+  const name = val('promptbook_preset_select');
+  const saved = window.PRESETS?.promptbook?.[name];
+  if (!saved) return alert('Choose a Prompt Book generation preset.');
+  pbApplyGenerationSettings(saved);
+  if (saved.duration) {
+    PB.durationTouched = true;
+    pbWriteDuration(saved.duration);
+  }
+  pbRenderLoras();
+  pbSaveGeneration();
+  log('Loaded Prompt Book preset: ' + name);
 }
 
 function pbFillOptions(id, names) {
@@ -587,10 +823,20 @@ async function pbLoadGenerationOptions() {
     pbFillOptions('pb_scheduler', sampling.schedulers || []);
   } catch (error) { log('Prompt Book sampling list unavailable: ' + error.message); }
   try {
+    const status = $('pb_model_status');
+    if (status) status.textContent = 'Loading model library…';
     const models = await api('/api/h3/models');
     const categories = models.categories || {};
     pbFillOptions('pb_model', [PB_DEFAULT_MODEL, ...(categories.ref2va || [])]);
-  } catch (error) { log('Prompt Book model list unavailable: ' + error.message); }
+    pbFillOptions('pb_text_encoder', categories.text_encoders);
+    const videoVae = $('pb_video_vae_choice');
+    fillH3VideoVaeChoices(videoVae, categories.video_vaes || categories.vaes || [], videoVae?.value);
+    pbFillOptions('pb_audio_vae', categories.audio_vaes || categories.vaes);
+    if (status) status.textContent = 'Models loaded from ' + models.bucket;
+  } catch (error) {
+    if ($('pb_model_status')) $('pb_model_status').textContent = 'Model library unavailable: ' + error.message;
+    log('Prompt Book model list unavailable: ' + error.message);
+  }
   pbH3Summary();
 }
 
@@ -599,7 +845,7 @@ function pbH3Summary() {
   if (!note) return;
   try {
     const h3 = pbGenerationSettings();
-    note.textContent = `Prompt Book Ref2V · separate Turbo off · ${h3.sampler}/${h3.scheduler} · ${h3.steps} steps · ${h3.megapixels} MP${h3.latent_upscale ? ` → ${h3.final_megapixels} MP (${h3.second_pass_sigma === 4 ? `split ${h3.pass1_split}, remaining sigmas` : 'complete first pass, low-noise refine'})` : ''}${h3.rtx_upscale ? ' → RTX' : ''} · ${pbLoras().filter(item => item.enabled !== false).length} enabled / ${pbLoras().length} added Prompt Book LoRA(s).`;
+    note.textContent = `Prompt Book Ref2V · separate Turbo off · ${h3.sampler}/${h3.scheduler} · ${h3.steps} steps · ${h3.megapixels} MP${h3.latent_upscale ? ` → ${h3.final_megapixels} MP (${h3.pass1_split_enabled ? `first pass split at ${h3.pass1_split}` : 'complete first pass'}; ${h3.second_pass_schedule==='basic'?`${h3.second_pass_scheduler} BasicScheduler ${h3.second_pass_steps} steps, denoise ${h3.second_pass_denoise}`:'sigma schedule'})` : ''}${h3.rtx_upscale ? ' → RTX' : ''} · ${pbLoras().filter(item => item.enabled !== false).length} enabled / ${pbLoras().length} added Prompt Book LoRA(s).`;
   } catch (error) { note.textContent = 'Prompt Book settings need attention: ' + error.message; }
 }
 
@@ -648,9 +894,10 @@ async function runPromptBook() {
       trim_end: val('pb_video_end') || '',
       aspect_ratio: val('pb_aspect_ratio'),
       loras: pbLoras(),
+      ...(typeof powerLoraOptions==='function'?powerLoraOptions('pb'):{}),
     };
-    await submitRun('/api/run/prompt-book', payload, 'promptbook');
-    if (status) status.textContent = 'Job submitted';
+    const result=await submitRun('/api/run/prompt-book', payload, 'promptbook');
+    if (status) status.textContent = result.batch?'Added to batch draft · Start in Run monitor':'Job submitted';
   } catch (error) {
     log('Prompt Book ERROR: ' + error.message);
     alert(error.message);
@@ -658,7 +905,7 @@ async function runPromptBook() {
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = 'Send to MiniMax H3';
+      button.textContent = chk('h3_batch_mode')?'Add to batch':'Send to MiniMax H3';
     }
   }
 }
@@ -668,10 +915,11 @@ function bindPromptBook() {
   if (!button || button.dataset.bound) return;
   button.dataset.bound = '1';
   pbRestoreGeneration();
+  $('pb_video_vae_choice')?.addEventListener('change', pbSaveGeneration);
   for (const name of PB_GENERATION_FIELDS) {
     const element = $('pb_' + name);
     element?.addEventListener('change', () => {
-      if (name === 'aspect_ratio') PB.aspectTouched = true;
+      if (name === 'aspect_ratio') { PB.aspectTouched = true; PB.aspectSceneId = PB.video; }
       pbSaveGeneration();
     });
     if (element?.type === 'number') element.addEventListener('input', pbUpdateGenerationControls);
@@ -711,7 +959,37 @@ function bindPromptBook() {
   }
   $('pb_subjects')?.addEventListener('click', (event) => {
     const tile = event.target.closest('.pbTile');
-    if (tile) pbPickSubject(tile.dataset.id);
+    if (tile) pbOpenPerson(tile.dataset.id);
+  });
+  $('pb_look_panel')?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-pb-close]')) {
+      PB.person = '';
+      pbRenderSubjects();
+      return;
+    }
+    if (event.target.closest('[data-rename-person]')) {
+      event.preventDefault();
+      pbRenamePerson();
+      return;
+    }
+    const move = event.target.closest('[data-move-look]');
+    if (move) {
+      event.preventDefault();
+      event.stopPropagation();
+      pbMoveLook(move.dataset.moveLook);
+      return;
+    }
+    const card = event.target.closest('[data-look]');
+    if (card) pbPickSubject(card.dataset.look);
+  });
+  $('pb_look_panel')?.addEventListener('input', (event) => {
+    if (event.target.id === 'pb_move_filter') pbFillMoveSelect($('pb_move_target'), event.target.value);
+  });
+  $('pb_look_panel')?.addEventListener('keydown', (event) => {
+    if (event.target.id === 'pb_person_name' && event.key === 'Enter') {
+      event.preventDefault();
+      pbRenamePerson();
+    }
   });
   $('pb_scenes')?.addEventListener('click', (event) => {
     const tile = event.target.closest('.pbTile');
@@ -733,6 +1011,8 @@ function bindPromptBook() {
   $('pb_reset_prompt')?.addEventListener('click', pbResetPrompt);
   $('pb_add_lora')?.addEventListener('click', pbAddLora);
   $('pb_lora_active')?.addEventListener('click', event => {
+    const move = event.target.closest('[data-pb-lora-move]');
+    if (move) { moveLoraToPower('pb', Number(move.dataset.pbLoraMove)); return; }
     const button = event.target.closest('[data-pb-lora-remove]');
     if (button) pbRemoveLora(Number(button.dataset.pbLoraRemove));
   });
@@ -753,7 +1033,6 @@ function bindPromptBook() {
     set('pb_loras', JSON.stringify(items));
     pbSaveGeneration();
   });
-  $('pb_aspect_ratio')?.addEventListener('change', () => { PB.aspectTouched = true; });
   for (const id of ['pb_panties', 'pb_identity_only', 'pb_bare_breasts', 'pb_sound', 'pb_video_editing', 'pb_test_mode', 'pb_beta', 'pb_character_swap', 'pb_opening_frame']) {
     $(id)?.addEventListener('change', () => pbBake(false));
   }

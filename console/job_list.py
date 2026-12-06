@@ -3,6 +3,14 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+def status_only(request):
+    payload = request.get('input', request) or {}
+    if not isinstance(payload, dict):
+        payload = {}
+    return any(str(payload.get(field, '')).lower() in {'status', 'health', 'diagnostics', 'ping'}
+               for field in ('action', 'task'))
+
+
 TERMINAL = {'COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'}
 
 
@@ -25,6 +33,8 @@ def sent_requests(history, log_directory):
         try:
             receipt = json.loads(path.read_text(encoding='utf-8'))
             job = receipt.get('job') or {}
+            if job.get('batch'):
+                continue
             endpoint = receipt.get('endpoint_id')
             if not endpoint and job.get('id'):
                 matches = [ep for ep, job_id in rows if job_id == job['id']]
@@ -48,7 +58,9 @@ def sent_requests(history, log_directory):
                             row.setdefault(name, payload[name])
         except (OSError, ValueError, TypeError, AttributeError, IndexError):
             continue
-    return rows
+    generation_ids = {(event.get('endpoint_id'), event.get('job_id')) for event in history if event.get('target') not in ('status', None)}
+    status_ids = {(event.get('endpoint_id'), event.get('job_id')) for event in history if event.get('target') == 'status'}
+    return {key: row for key, row in rows.items() if (key not in status_ids or key in generation_ids or row.get('task')) and not status_only(row)}
 
 
 def merge_live_requests(rows, provider, endpoint):
@@ -58,6 +70,9 @@ def merge_live_requests(rows, provider, endpoint):
             continue
         job = request.get('id')
         if not job:
+            continue
+        if status_only(request):
+            rows.pop((endpoint, job), None)
             continue
         present.add(job)
         row = rows.setdefault((endpoint, job), {'endpoint_id': endpoint, 'job_id': job})

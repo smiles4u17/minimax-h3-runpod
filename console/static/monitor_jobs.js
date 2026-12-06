@@ -1,12 +1,13 @@
 /* Bulk request status keeps the list independent from the selected log viewer. */
 (() => {
-  let rows=[],busy=false,lastRefresh=0;
+  let rows=[],busy=false,lastRefresh=0,lastRendered='';
   const pending=new Set(),requested=new Set(),errors=new Map();
   const key=j=>j.endpoint_id+':'+j.job_id;
   const element=id=>document.getElementById(id);
   const duration=ms=>{const minutes=Math.floor(ms/60000);return minutes>=60?`${Math.floor(minutes/60)}h ${minutes%60}m`:`${minutes}m ${Math.floor(ms/1000)%60}s`};
   function render(){
     const list=element('monitor_request_list');if(!list)return;
+    const signature=JSON.stringify([rows,[...pending],[...requested],[...errors]]);if(signature===lastRendered)return;lastRendered=signature;
     list.replaceChildren();
     if(!rows.length){list.textContent='No sent requests found.';return}
     for(const job of rows){
@@ -50,7 +51,7 @@
     if(busy||(!force&&Date.now()-lastRefresh<15000)||!element('monitor_request_list'))return;
     busy=true;const button=element('monitor_requests_refresh');button.disabled=true;
     try{
-      const result=await api('/api/jobs/requests'+(force?'?force=true':''));rows=result.items||[];lastRefresh=Date.now();
+      const result=await api('/api/jobs/requests'+(force?'?force=true':''));rows=result.items||[];window.updateMonitorRequests?.(rows);lastRefresh=Date.now();
       for(const job of rows)if(['COMPLETED','CANCELLED','FAILED','TIMED_OUT','UNAVAILABLE'].includes(job.status))requested.delete(key(job));
       render();element('monitor_request_status').textContent=(result.warnings||[]).join(' · ')||`${rows.length} sent requests · updated ${new Date().toLocaleTimeString()}`;
     }catch(error){element('monitor_request_status').textContent='Request list unavailable: '+error.message}
@@ -64,10 +65,10 @@
     monitor.querySelector('h2').after(card);
     element('monitor_requests_refresh').onclick=()=>refresh(true);
     const attach=window.attachJobMonitor;
-    window.attachJobMonitor=(endpoint,job,target)=>{attach?.(endpoint,job,target);void refresh(true)};
+    window.attachJobMonitor=(endpoint,job,target)=>{attach?.(endpoint,job,target);void refresh()};
     const show=window.showTab;
     window.showTab=(id,...args)=>{const result=show(id,...args);if(id==='monitor')void refresh();return result};
-    void refresh(true);
+    if(monitor.classList.contains('active'))void refresh();
     setInterval(()=>{if(!document.hidden&&monitor.classList.contains('active'))void refresh()},15000);
   }
   // Insert before dashboard initialization so this card gets the normal tile controls.

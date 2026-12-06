@@ -8,6 +8,16 @@ from job_list import sent_requests, merge_live_requests, sorted_requests
 
 
 class JobListTests(unittest.TestCase):
+    def test_status_probes_are_hidden_but_generation_status_events_survive(self):
+        history = [{'endpoint_id':'ep','job_id':'probe','target':'status','status':'COMPLETED'},
+                   {'endpoint_id':'ep','job_id':'render','target':'h3','status':'SUBMITTED'},
+                   {'endpoint_id':'ep','job_id':'render','target':'status','status':'IN_PROGRESS'}]
+        rows = sent_requests(history, Path('nonexistent-test-receipts'))
+        merge_live_requests(rows, [{'id':'diagnostic','input':{'action':'diagnostics'},'status':'COMPLETED'},
+                                   {'id':'render','status':'IN_PROGRESS'}], 'ep')
+        self.assertEqual(set(rows), {('ep','render')})
+        self.assertEqual(rows[('ep','render')]['status'], 'IN_PROGRESS')
+
     def test_expired_bulk_status_recovers_verified_completion_without_downloading(self):
         app.REQUEST_RECOVERY_CACHE.clear()
         row = {'endpoint_id': 'ep', 'job_id': 'expired', 'status': 'SUBMITTED'}

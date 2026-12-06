@@ -4,14 +4,14 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>RunPod Media Console Web</title>
-<link rel="stylesheet" href="/static/styles.css?v=16.18.1" />
-<link rel="stylesheet" href="/static/workspace.css?v=16.09" />
+<link rel="stylesheet" href="/static/styles.css?v=16.48" />
+<link rel="stylesheet" href="/static/workspace.css?v=16.45" />
 <link rel="stylesheet" href="/static/h3_media_sections.css?v=16.26" />
 </head>
 <body>
 <header>
   <div><h1>RunPod Media Console</h1><p id="version">web interface</p></div>
-  <div class="tabs"><button data-tab="workflow">Workflow</button><button data-tab="h3" class="active">MiniMax H3</button><button data-tab="promptbook">Prompt Book</button><button data-tab="model_manager">H3 Model Manager</button><button data-tab="samimate">SAMimate</button><button data-tab="sam">SAM Studio</button><button data-tab="image_editor">Image Editor</button><button data-tab="tts">Text to Speech</button><button data-tab="settings">Settings</button><button data-tab="browser">Media Browser</button></div>
+  <div class="tabs"><button data-tab="workflow">Workflow</button><button data-tab="h3" class="active">MiniMax H3</button><button data-tab="promptbook">Prompt Book</button><button data-tab="model_manager">H3 Model Manager</button><button data-tab="samimate">SAMimate</button><button data-tab="sam">SAM Studio</button><button data-tab="image_editor">Image Editor</button><button data-tab="tts">Text to Speech</button><button data-tab="settings">Settings</button><button data-tab="browser">Media Browser</button><button id="restart_console" type="button" onclick="restartConsole()" aria-label="Restart Server" title="Restart Server"><span aria-hidden="true">&#x23FB;</span></button></div>
 </header>
 <main>
 <section id="workflow" class="tab panel">
@@ -133,7 +133,7 @@
         </div>
       </div>
       <div class="fields"><button id="h3_enhance_button" type="button" onclick="enhanceH3Prompt()">Enhance with Grok</button><button id="h3_enhance_undo" type="button" onclick="undoH3Enhancement()" disabled>Restore original</button><label><input id="h3_enhance_media" type="checkbox" checked> Use attached media</label><span id="h3_enhance_status" role="status">Sends the prompt and available attachments to xAI. Videos use sampled frames; audio uses speech transcription. Uncheck for text only.</span></div>
-      <div class="h3PromptComposer"><textarea id="h3_prompt" rows="12" title="Full MiniMax H3 prompt. Enabled subject definitions are inserted at the top automatically.">A cinematic shot with natural, stable motion.</textarea><div class="h3RunTop"><button id="h3_run_button" class="run h3PrimaryRun" onclick="runH3()">Run MiniMax H3</button><button id="h3_cancel_button" type="button" onclick="cancelCurrentH3Job()" disabled>Cancel current job</button><span id="h3_status" class="trimMeta"></span></div></div>
+      <div class="h3PromptComposer"><textarea id="h3_prompt" rows="12" title="Full MiniMax H3 prompt. Enabled subject definitions are inserted at the top automatically.">A cinematic shot with natural, stable motion.</textarea><div class="h3RunTop"><label class="generationTargetSwitch"><span>RunPod</span><input id="h3_local_target" type="checkbox" role="switch" aria-label="Use local ComfyUI for MiniMax H3" onchange="setGenerationTarget(this.checked?'local':'runpod')"><span>Local ComfyUI</span></label><label class="check"><input id="h3_batch_mode" type="checkbox">Queue as batch</label><button id="h3_run_button" class="run h3PrimaryRun" onclick="runH3()">Run MiniMax H3</button><button id="h3_cancel_button" type="button" onclick="cancelCurrentH3Job()" disabled>Cancel current job</button><span id="h3_status" class="trimMeta"></span></div></div>
       <div id="h3_subject_prompt_status" class="h3SubjectPromptStatus">No Subject Book definitions enabled.</div>
       <details class="h3InlineDetails"><summary>Advanced prompt overrides</summary><label title="Advanced object merged into the H3 request after the visible controls.">Advanced JSON<textarea id="h3_advanced" rows="4">{}</textarea></label></details>
     </div>
@@ -158,11 +158,12 @@
         <details id="h3_reference_videos_section" class="h3MediaSection" open><summary>Video references <span class="h3Limit">up to 3</span></summary>
         <p class="hint">Video labels are assigned automatically. Each video can also contribute its embedded soundtrack as the matching video-audio reference.</p>
         <div id="h3_reference_video_grid" class="h3ReferenceGrid"></div>
+        <label title="Use a reference video's original soundtrack in the output. The selected soundtrack does not condition H3.">Output audio (RunPod)<select id="h3_output_video_audio" onchange="persistSettingsSoon()"><option value="">Use default audio routing</option></select></label>
         </details>
         <details id="h3_reference_audio_section" class="h3MediaSection" open><summary>Audio references <span class="h3Limit">up to 3</span></summary>
         <p class="hint">Standalone clips are labeled <code>&lt;Audio 1&gt;</code>, <code>&lt;Audio 2&gt;</code>, and so on in the order supplied.</p>
         <div id="h3_reference_audio_grid" class="h3ReferenceGrid"></div>
-        <label title="Route the first supplied standalone audio reference into the generated video's output audio."><input id="h3_use_reference_audio" type="checkbox"> Use first standalone audio reference as output</label>
+        <label title="Route the first supplied standalone audio reference to the output when no video soundtrack is selected."><input id="h3_use_reference_audio" type="checkbox"> Use first standalone audio reference as output</label>
         </details>
       </div>
     </div>
@@ -171,7 +172,7 @@
   <details class="card h3Section" data-h3-section="loras">
     <summary><span><strong>LoRAs</strong><small>Upload, import, and control strengths</small></span><span class="h3SectionChevron" aria-hidden="true">⌄</span></summary>
     <div class="h3SectionBody">
-      <div class="h3LoraPanel">
+      <details class="h3LoraSubsection" open><summary>Original LoRAs <span class="h3SectionChevron" aria-hidden="true">⌄</span></summary><div class="h3LoraPanel">
         <div class="cardTitleRow"><h4>H3 LoRA Library</h4><button type="button" onclick="loadH3LoraLibrary()">Refresh library</button></div>
         <p class="hint">LoRAs are uploaded to the H3 volume at <code>/runpod-volume/models/loras/H3</code>. Existing files are never overwritten without confirmation.</p>
         <div class="h3LoraUploadGrid">
@@ -194,7 +195,9 @@
         <progress id="h3_lora_progress" class="h3LoraProgress hidden" max="100" value="0"></progress>
         <div id="h3_lora_status" class="trimMeta">Library not loaded yet.</div>
         <details><summary>Advanced: raw LoRA JSON</summary><textarea id="h3_loras" rows="4" oninput="renderH3LoraActive()">[]</textarea></details>
-      </div>
+      </div></details>
+      <details class="h3LoraSubsection" open><summary>Power LoRAs · MLP energy patches <span class="h3SectionChevron" aria-hidden="true">⌄</span></summary><div class="h3PowerLoraPanel" data-power-prefix="h3"></div></details>
+      <details class="h3LoraSubsection" open><summary>H3 RefMods <span class="h3SectionChevron" aria-hidden="true">⌄</span></summary><div class="h3LoraPanel" data-refmod-prefix="h3"></div></details>
     </div>
   </details>
 
@@ -206,7 +209,7 @@
       <label title="Main diffusion checkpoint in models/diffusion_models used for first/last-frame generation.">FL2VA Main Model<select id="h3_fl2va_model"><option value="minimax_h3_fl2va_pruned_int8_convrot.safetensors">minimax_h3_fl2va_pruned_int8_convrot.safetensors</option></select></label>
       <label title="Main diffusion checkpoint in models/diffusion_models used for reference-to-video generation.">Ref2VA Main Model<select id="h3_ref2va_model"><option value="minimax_h3_ref2va_pruned_int8_convrot.safetensors">minimax_h3_ref2va_pruned_int8_convrot.safetensors</option></select></label>
       <label title="Standard Qwen encoder names adapt to the assigned worker: NVFP4 on Blackwell, INT8 on RTX 4090. Custom encoder names stay explicit. Both standard files must be installed on the volume.">Text Encoder / CLIP<select id="h3_text_encoder"><option value="qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors">qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors</option></select></label>
-      <label title="Video decoder VAE in models/vae on the H3 volume.">Video VAE<select id="h3_video_vae"><option value="minimax_h3_video_vae_fp16.safetensors">minimax_h3_video_vae_fp16.safetensors</option></select></label>
+    <label title="Used only when Original video VAE is selected.">Original video VAE<select id="h3_video_vae"><option value="minimax_h3_video_vae_fp16.safetensors">minimax_h3_video_vae_fp16.safetensors</option></select></label>
       <label title="Audio decoder VAE in models/vae on the H3 volume.">Audio VAE<select id="h3_audio_vae"><option value="minimax_h3_audio_vae_fp32.safetensors">minimax_h3_audio_vae_fp32.safetensors</option></select></label>
       <label title="Quickly configure the stock Turbo workflow or either setting recommended by the 10Eros model author.">Sampling Preset<select id="h3_sampling_preset" onchange="applyH3SamplingPreset(this.value)"><option value="standard20">Standard / no Turbo - 20 steps</option><option value="lightx4">LightX2V - 4 steps (task matched)</option><option value="lightx8">LightX2V - 8 steps (task matched)</option><option value="pdd8">PDD quality / speed - 8 steps (converted LoRA)</option><option value="stock_turbo">Stock H3 Turbo LoRA</option><option value="10eros_multires">10Eros Turbo — Multires</option><option value="10eros_er_sde">10Eros Turbo — ER-SDE</option><option value="custom">Custom (not baseline-tested)</option></select></label>
       <div class="hint">Two-pass worker API examples (RTX 5090, sample inputs): <a href="/static/workflows/h3/rtx5090_t2v_auto_two_pass.api.json" download>T2V</a> · <a href="/static/workflows/h3/rtx5090_fl2v_auto_two_pass.api.json" download>I2V</a> · <a href="/static/workflows/h3/rtx5090_ref2v_auto_two_pass.api.json" download>Ref2V</a> · <a href="/static/workflows/h3/H3_two_pass_api_20261129.zip" download>All GPU and attention variants</a></div>
@@ -232,11 +235,20 @@
     <label title="Generate a fresh valid seed for every submission. The actual seed is recorded in the job metadata for reproducibility."><input id="h3_seed_random" type="checkbox"> Random Seed each run</label>
     <label title="Multires is ComfyUI's res_multistep sampler. The dedicated H3 Turbo sampler requires the separate Turbo LoRA.">Sampler<select id="h3_sampler"><option value="h3_turbo">H3 Turbo (dedicated)</option><option value="res_multistep">Multires / RES Multistep</option><option value="er_sde">ER-SDE</option><option value="euler">Euler</option><option value="euler_ancestral">Euler Ancestral</option><option value="dpmpp_2m">DPM++ 2M</option><option value="dpmpp_2m_sde">DPM++ 2M SDE</option><option value="dpmpp_3m_sde">DPM++ 3M SDE</option><option value="deis">DEIS</option><option value="uni_pc">UniPC</option></select></label>
     <label title="Sigma schedule used by BasicScheduler.">Scheduler<select id="h3_scheduler"><option value="simple">Simple</option><option value="beta">Beta</option><option value="normal">Normal</option><option value="sgm_uniform">SGM Uniform</option><option value="karras">Karras</option><option value="exponential">Exponential</option><option value="ddim_uniform">DDIM Uniform</option><option value="linear_quadratic">Linear Quadratic</option><option value="kl_optimal">KL Optimal</option></select></label>
-    <label>Video decoder<select id="h3_video_decoder"><option value="sol_int8">Sol VAE INT8 (lower VRAM)</option><option value="sol_fp16">Sol VAE FP16</option><option value="original">Original VAE</option></select></label>
-    <label title="124-frame windows, 39-frame overlap, pyramid blending and FreeNoise. Applies only to the second sampling pass when latent upscale is enabled. "><input id="h3_context_windows" type="checkbox"> Refinement context windows (124 / 39 frames)</label>
-    <label title="Auto resolves on the allocated RTX 4090, RTX 5090, or RTX PRO 4500 worker.">Attention patch<select id="h3_attention"><option value="auto">Auto (Sage → native)</option><option value="sage">Force Sage</option><option value="native">Native (no patch)</option><option value="sol-attn">Sol-Attn (training-free, experimental)</option><option value="sla">SLA (top-k sparse)</option><option value="vsa">VSA (FastH3 weights required)</option></select></label>
+    <label title="Leave blank to use the workflow default.">Video sigma shift<input id="h3_shift_video" type="number" min="0.01" max="100" step="0.01" placeholder="Workflow default"></label>
+    <label title="Leave blank to use the workflow default.">Audio sigma shift<input id="h3_shift_audio" type="number" min="0.01" max="100" step="0.01" placeholder="Workflow default"></label>
+    <label title="Selected VAE handles reference encoding and every video pass.">Video VAE<select id="h3_video_decoder"><option value="sol_int8">Sol VAE INT8 (lower VRAM)</option><option value="sol_fp16">Sol VAE FP16</option><option value="original">Original VAE</option></select></label>
+    <label title="Applies during latent upscale refinement. "><input id="h3_context_windows" type="checkbox"> Refinement context windows</label>
+      <div class="fields wide" id="h3_context_options">
+        <label>Window length (frames)<input id="h3_context_length" type="number" max="16384" min="22" step="17" value="124"></label>
+        <label>Overlap (frames)<input id="h3_context_overlap" type="number" max="16384" min="5" step="17" value="39"></label>
+        <label>Window blending<select id="h3_context_fuse_method"><option value="pyramid">Pyramid</option><option value="relative">Relative</option><option value="flat">Flat</option><option value="overlap-linear">Overlap linear</option></select></label>
+        <label class="h3Switch"><input id="h3_context_freenoise" type="checkbox" checked> FreeNoise</label>
+        <label class="h3Switch" title="Assign combined conditioning regions to individual windows."><input id="h3_context_split_conds" type="checkbox"> Split conditioning by window</label>
+      </div>
+    <label title="Auto chains memory efficient Sage then MiniMax H3 Sol attention when available. PDD uses dense attention.">Attention patch<select id="h3_attention"><option value="auto">Auto (Sage + H3 Sol → native)</option><option value="sage">Sage + H3 Sol</option><option value="native">Native (no patch)</option><option value="sol-attn">Sol-Attn (training-free, experimental)</option><option value="sla">SLA (top-k sparse)</option><option value="vsa" disabled>VSA (requires trained gate weights; unavailable)</option></select></label>
     <details><summary>Sparse attention controls</summary>
-      <p class="hint">Opt-in acceleration for long sequences. Short sequences and unsupported GPUs stay dense. SLA top-k attention supports FL2V and Ref2V; quality depends on checkpoint and sparsity. The four-step FL2V preset uses its matching LoRA. VSA needs FastH3 weights. Use the model and LoRA selectors. The supported acceleration weights are installed in the H3 volume. </p>
+      <p class="hint">Opt-in acceleration for long sequences. Short sequences and unsupported GPUs stay dense. SLA top-k attention supports FL2V and Ref2V; quality depends on checkpoint and sparsity. The four-step FL2V preset uses its matching LoRA. VSA is unavailable with the current 10Eros checkpoints because they have no trained VSA gate tensors. </p>
       <div class="fields"><label>Key blocks kept (%)<input id="h3_sparse_keep_percent" type="number" min="0.5" max="95" step="0.5" value="10"></label><label>Sol-Attn threshold<input id="h3_sparse_tau" type="number" min="0" max="4" step="0.05" value="1.3"></label><label>Sparse start (0-1)<input id="h3_sparse_start_percent" type="number" min="0" max="1" step="0.05" value="0.2"></label><label>Sparse end (0-1)<input id="h3_sparse_end_percent" type="number" min="0" max="1" step="0.05" value="1"></label></div>
       <label><input id="h3_sparse_trained_weights" type="checkbox">Selected weights match the VSA method</label>
     </details>
@@ -246,7 +258,7 @@
   </details>
 
   <details class="card h3Section outputPanel" data-h3-section="output" open>
-    <summary><span><strong>Latest Output Preview</strong><small>Only the most recent H3 result</small></span><span class="h3SectionChevron" aria-hidden="true">⌄</span></summary>
+    <summary><span><strong>Latest Output Preview</strong><small>Recent H3 runs</small></span><span class="h3SectionChevron" aria-hidden="true">⌄</span></summary>
     <div class="h3SectionBody"><div id="h3_output_empty" class="outputEmpty">The latest completed MiniMax H3 output will appear here.</div><div id="h3_output_grid" class="outputGrid"></div></div>
   </details>
 </section>
@@ -270,7 +282,7 @@
         <label>Civitai API token<input id="model_civitai_token" type="password" autocomplete="off" placeholder="API token"></label>
         <button type="button" onclick="saveSettings()">Save tokens</button>
       </details>
-      <div class="runBar"><button id="model_download_button" class="run" type="button" onclick="startModelDownload()">Download to H3 Volume</button><span id="model_download_status" class="trimMeta">Ready.</span></div>
+      <div class="runBar"><button id="model_download_button" class="run" type="button" onclick="startModelDownload()">Download to H3 Volume</button><button id="model_download_cancel" type="button" onclick="cancelModelDownload()" disabled>Cancel Download</button><span id="model_download_status" class="trimMeta">Ready.</span></div>
       <progress id="model_download_progress" class="h3LoraProgress hidden" max="100" value="0"></progress>
       <pre id="model_download_details" class="validationList">No active download.</pre>
     </div>
@@ -316,8 +328,9 @@
     <div class="samimatePreviewGrid"><div><h4>Subject mask</h4><video id="samimate_mask_preview" class="mediaPreview" controls muted></video></div><div><h4>Inverted mask</h4><video id="samimate_inverted_preview" class="mediaPreview" controls muted></video></div></div>
     <details><summary>Local mask gallery</summary><button onclick="samimateLoadMaskGallery()">Refresh masks</button><div id="samimate_mask_gallery" class="samimatePreviewGrid"></div></details>
   </div>
-  <div class="card samimateH3Only"><h3>H3 generation settings · Ref2V</h3><p class="hint">These settings are saved independently from the MiniMax H3 page. The source and subject mask always use masked Ref2V. Auto resolution fits the source to H3’s 32-pixel grid and 2-megapixel limit; the final composite retains the source resolution.</p><button onclick="samimateCopyH3Settings()">Copy settings from H3</button><button onclick="loadH3ModelLibrary(false).then(samimateRefreshModelOptions)">Refresh models</button><div id="samimate_h3_controls" class="grid three"></div>
+  <div class="card samimateH3Only"><h3>H3 generation settings · Ref2V</h3><p class="hint">These settings are saved independently from the MiniMax H3 page. The source and subject mask always use masked Ref2V. Auto resolution fits the source to H3’s 32-pixel grid and 2-megapixel limit; the final composite retains the source resolution.</p><button onclick="samimateCopyH3Settings()">Copy settings from H3</button><button onclick="loadH3ModelLibrary(false).then(samimateRefreshModelOptions)">Refresh models</button><label>Generation destination<select data-generation-target><option value="runpod">RunPod</option><option value="local">Local ComfyUI</option></select></label><div id="samimate_h3_controls" class="grid three"></div>
     <label>Identity LoRAs (JSON)<textarea id="samimate_h3_loras" rows="3">[]</textarea></label>
+    <details class="h3LoraSubsection"><summary>H3 RefMods <span class="h3SectionChevron" aria-hidden="true">⌄</span></summary><div class="h3LoraPanel" data-refmod-prefix="samimate_h3"></div></details>
     <label>Prompt mode<select id="samimate_prompt_mode"><option value="auto">Build preservation prompt from instructions</option><option value="custom">Use my prompt exactly</option></select></label>
     <button onclick="samimateEditGeneratedPrompt()">Build prompt and edit</button>
   </div>
@@ -377,7 +390,7 @@
   <div class="card"><h3>Outputs</h3><p class="hint">Use <strong>Mask Video</strong> for MiniMax H3: white is the editable area, black is preserved. By default that white area is the selected subject.</p><div class="samOutputGrid videoOnly"><div title="Recommended for MiniMax H3 subject replacement. Black/white video mask: white edit area, black preserved area."><h4>Mask Video</h4><video id="sam_mask_video_preview" class="samOut hidden" controls muted></video><input id="sam_mask_video_path" readonly></div><div title="Composited visual preview of the source video with the preserved area filled. This is only a visual check."><h4>Masked Preview Video</h4><video id="sam_masked_video_preview" class="samOut hidden" controls muted></video><input id="sam_masked_video_path" readonly></div></div><div class="samActions"></div><div class="outputPanel"><h3>Output History</h3><div id="sam_output_empty" class="outputEmpty">SAM mask runs will appear here.</div><div id="sam_output_grid" class="outputGrid"></div></div></div>
 </section>
 
-<section id="settings" class="tab panel"><h2>Settings</h2><div class="card fields wide">
+<section id="settings" class="tab panel"><h2>Settings</h2><div class="card fields wide"><h3>Local ComfyUI</h3><label>Generation destination<select data-generation-target><option value="runpod">RunPod</option><option value="local">Local ComfyUI</option></select></label><label>ComfyUI URL<input id="local_comfy_url" value="http://127.0.0.1:8188" placeholder="http://127.0.0.1:8188"></label><label class="check"><input id="local_comfy_low_vram" type="checkbox" checked>Use installed H3 low VRAM optimization</label><p class="help" style="grid-column:1/-1">Choose local model filenames relative to ComfyUI model folders. Prompt, media, duration, resolution, steps, attention, LoRAs and workflow options come from the active page. Choose compatible quantized H3 models for your GPU. Destination applies to H3, Prompt Book and SAMimate. Local ComfyUI must already be running with the required custom nodes.</p><label>FL2V / text-to-video model<input id="local_comfy_fl2va_model" list="local_models_unet_name" autocomplete="off"></label><label>Ref2V model<input id="local_comfy_ref2va_model" list="local_models_unet_name" autocomplete="off"></label><label>Text encoder<input id="local_comfy_text_encoder" list="local_models_clip_name" autocomplete="off"></label><label>Original video VAE (only when selected)<input id="local_comfy_video_vae" list="local_models_vae_name" autocomplete="off"></label><label>Audio VAE<input id="local_comfy_audio_vae" list="local_models_vae_name" autocomplete="off"></label><label>Sol video VAE (all passes)<input id="local_comfy_decoder_vae" list="local_models_vae_name" autocomplete="off"></label><label>Turbo LoRA (when enabled on page)<input id="local_comfy_turbo_lora" list="local_models_lora_name" autocomplete="off"></label><label>Latent upscaler (when enabled on page)<input id="local_comfy_latent_upscale_model" list="local_models_model_name" autocomplete="off"></label><label>CLIP projection (optional)<input id="local_comfy_clip_projection" list="local_models_model_name" autocomplete="off"></label><datalist id="local_models_clip_name"></datalist><datalist id="local_models_lora_name"></datalist><datalist id="local_models_model_name"></datalist><datalist id="local_models_unet_name"></datalist><datalist id="local_models_vae_name"></datalist><div style="grid-column:1/-1"><button type="button" onclick="checkLocalComfy()">Check connection &amp; load local models</button><span id="local_comfy_status" role="status"></span></div></div><div class="card fields wide">
   <label>Grok API key<input id="grok_api_key" type="password" autocomplete="new-password"></label><label>Grok text model<input id="grok_model" value="grok-4.7"></label>
   <label style="grid-column:1/-1">Grok system prompt<textarea id="grok_system_prompt" rows="9" maxlength="60000" aria-describedby="grok_system_prompt_hint"></textarea><small id="grok_system_prompt_hint">Instructions used by Enhance with Grok. Save Settings to keep changes. Leave blank to use the built-in H3 instructions.</small></label>
   <label>RunPod API Key<input id="runpod_api_key" type="password"></label><label>MiniMax H3 Endpoint<input id="h3_endpoint_id" value="s1e3i9book2zhh"></label><label>Timeout Seconds<input id="timeout_seconds" type="number" value="3600"></label>
@@ -419,6 +432,7 @@
     <button onclick="browse()" title="Refresh or open the folder path above">Browse</button>
     <button onclick="downloadS3Selected()" title="Download the selected S3 object(s) to the local output folder. Use Ctrl/Command-click to toggle files and Shift-click to select a range.">Download Selected</button>
     <button onclick="downloadS3CurrentPrefix()" title="Download every object under the current S3 prefix to the local output folder">Download Prefix</button>
+    <button id="browser_delete" type="button" onclick="deleteBrowserSelection()" disabled>Delete Selected</button>
     <button onclick="addBrowserFavorite()" title="Save this folder to browser favorites">Favorite +</button>
     <button onclick="clearBrowserFavorites()" title="Clear saved browser favorites">Clear Favorites</button>
   </div>
@@ -436,7 +450,7 @@
     <div class="card browserPreviewCard"><h3>Preview</h3>
       <div id="browser_preview_empty" class="browserEmpty">Select an image, video, or audio file</div>
       <img id="browser_image_preview" class="browserPreview hidden" alt="Media preview">
-      <video id="browser_video_preview" class="browserPreview hidden" controls></video>
+      <video id="browser_video_preview" class="browserPreview hidden" controls preload="metadata" onerror="showVideoPreviewError(this)" onloadedmetadata="clearVideoPreviewError(this)"></video>
       <audio id="browser_audio_preview" class="browserAudio hidden" controls></audio>
       <button id="browser_use_target" class="run hidden" onclick="setBrowserTarget()" title="Use selected file for the field that opened the browser">Use selected</button>
       <div class="browserActions">
@@ -467,7 +481,10 @@
   <div class="card" id="pb_refs">
     <h3>References</h3>
     <div class="pbChips" id="pb_subject_folders"></div>
-    <div class="pbRow" id="pb_subjects"></div>
+    <div class="pbVideoLayout" id="pb_subject_layout">
+      <div class="pbRow" id="pb_subjects"></div>
+      <aside id="pb_look_panel" class="pbScenePanel" hidden></aside>
+    </div>
   </div>
   <div class="card" id="pb_videos">
     <h3>Videos</h3>
@@ -481,68 +498,121 @@
   <div class="card" id="pb_prompt_card">
     <h3>Prompt</h3>
     <div class="pbChecks">
-      <label class="check"><input id="pb_panties" type="checkbox" checked> Panties off</label>
-      <label class="check"><input id="pb_identity_only" type="checkbox"> Identity only</label>
-      <label class="check"><input id="pb_bare_breasts" type="checkbox"> Bare breasts</label>
-      <label class="check"><input id="pb_sound" type="checkbox" checked> Soundscape</label>
-      <label class="check"><input id="pb_video_editing" type="checkbox" checked> Video editing</label>
-      <label class="check"><input id="pb_test_mode" type="checkbox"> Test mode</label>
-      <label class="check"><input id="pb_threesome" type="checkbox"> Threesome</label>
-      <label class="check"><input id="pb_beta" type="checkbox"> Beta</label>
-      <label class="check" title="MiniMax H3 Character Swap LoRA. Replace only the original woman in Video 1 with the character in Picture 1."><input id="pb_character_swap" type="checkbox"> Character swap</label>
-      <label class="check" title="On: Picture 2 is frame 1 of the clip. Pose and camera lock to it. Identity stays on Picture 1. Off: old mode, Picture 2 stays empty."><input id="pb_opening_frame" type="checkbox" checked> Opening frame</label>
+      <label class="check h3Switch"><input id="pb_panties" type="checkbox" role="switch" checked> Panties off</label>
+      <label class="check h3Switch"><input id="pb_identity_only" type="checkbox" role="switch"> Identity only</label>
+      <label class="check h3Switch"><input id="pb_bare_breasts" type="checkbox" role="switch"> Bare breasts</label>
+      <label class="check h3Switch"><input id="pb_sound" type="checkbox" role="switch" checked> Include soundscape in prompt</label>
+      <label class="check h3Switch"><input id="pb_video_editing" type="checkbox" role="switch" checked> Video editing</label>
+      <label class="check h3Switch"><input id="pb_test_mode" type="checkbox" role="switch"> Test mode</label>
+      <label class="check h3Switch"><input id="pb_threesome" type="checkbox" role="switch"> Threesome</label>
+      <label class="check h3Switch"><input id="pb_beta" type="checkbox" role="switch"> Beta</label>
+      <label class="check h3Switch" title="MiniMax H3 Character Swap LoRA. Replace only the original woman in Video 1 with the character in Picture 1."><input id="pb_character_swap" type="checkbox" role="switch"> Character swap</label>
+      <label class="check h3Switch" title="On: Picture 2 is frame 1 of the clip. Pose and camera lock to it. Identity stays on Picture 1. Off: old mode, Picture 2 stays empty."><input id="pb_opening_frame" type="checkbox" role="switch" checked> Opening frame</label>
       <button type="button" id="pb_reset_prompt">Reset to baked</button>
     </div>
     <p class="pbNote" id="pb_prompt_note">Pick a subject and a scene. Edits here are for this send only.</p>
     <textarea id="pb_prompt" rows="16" title="Baked prompt. Edits here are sent with this job and are not written back to the book."></textarea>
   </div>
-  <div class="card" id="pb_generation">
-    <h3>Prompt Book H3 settings</h3>
-    <p class="pbNote">Ref2V uses the selected book references and prompt. Separate Turbo is always off here; these controls do not change the main H3 tab. Only enabled LoRAs from the LoRAs section are sent.</p>
-    <div class="fields">
-      <label title="Where the source clip begins, in seconds.">Start Seconds<input id="pb_start" type="number" min="0" step="0.1" value="0"></label>
-      <label title="Generated video length of at least 1 second, measured from Start Seconds.">Duration Seconds<input id="pb_duration" type="number" min="1" step="0.1" value="15"></label>
-      <label title="Aspect sent to the H3 resolution selector. Picking a scene fills this from the clip until you change it.">Aspect Ratio<select id="pb_aspect_ratio"><option value="1:1 (Square)">1:1 — Square</option><option value="2:3 (Portrait Photo)">2:3 — Portrait Photo</option><option value="3:2 (Photo)">3:2 — Photo</option><option value="3:4 (Portrait Standard)">3:4 — Portrait Standard</option><option value="4:3 (Standard)">4:3 — Standard</option><option value="9:16 (Portrait Widescreen)">9:16 — Vertical / Portrait Widescreen</option><option value="16:9 (Widescreen)" selected>16:9 — Widescreen</option><option value="21:9 (Ultrawide)">21:9 — Ultrawide</option></select></label>
-    </div>
-    <h4>Model and sampling</h4>
-    <div class="fields">
-      <label>Ref2V model<select id="pb_model"><option value="10Eros_Max_h3_TURBO-hybrid_beta5.safetensors">10Eros_Max_h3_TURBO-hybrid_beta5.safetensors</option></select></label>
-      <label>Sampler<select id="pb_sampler"><option value="euler">Euler</option></select></label>
-      <label>Scheduler<select id="pb_scheduler"><option value="simple">Simple</option></select></label>
-      <label>Steps<input id="pb_steps" type="number" min="1" step="1" value="8"></label>
-      <label title="Used only with remaining sigmas. Low-noise refinement completes all first-pass steps before upscaling.">First-pass sigma split<input id="pb_pass1_split" type="number" min="1" step="1" value="6"></label>
-      <label title="Low-noise refinement preserves the completed first pass; remaining sigmas uses a split schedule.">Second-pass sigmas<select id="pb_second_pass_sigma"><option value="1" selected>1 — 3 refine steps</option><option value="2">2 — 4 refine steps</option><option value="3">3 — 5 refine steps</option><option value="4">4 — remaining sigmas</option><option value="5">5 — 8 refine steps</option></select></label>
-    </div>
-    <h4>Resolution and output</h4>
-    <div class="fields">
-      <label>First-pass size (MP)<input id="pb_megapixels" type="number" min="0.2" max="2" step="0.05" value="0.2"></label>
-      <label><input id="pb_latent_upscale" type="checkbox"> Use latent upscale / second pass</label>
-      <label>Final size (MP)<input id="pb_final_megapixels" type="number" min="0.2" max="2" step="0.05" value="0.9"></label>
-      <label>Reference video detail<select id="pb_reference_resolution"><option value="generation">Match first-pass size (faster)</option><option value="original">Original detail (slower)</option></select></label>
-      <label>Latent upscale model<select id="pb_latent_upscale_model">
+  <details class="card h3Section" id="pb_models" open>
+    <summary><span><strong>Models</strong></span><span class="h3SectionChevron" aria-hidden="true">⌄</span></summary>
+    <div class="h3SectionBody">
+      <div class="fields">
+        <label>Ref2VA Main Model<select id="pb_model"><option value="10Eros_Max_h3_TURBO-hybrid_beta5.safetensors">10Eros_Max_h3_TURBO-hybrid_beta5.safetensors</option></select></label>
+        <label>Text Encoder / CLIP<select id="pb_text_encoder"><option value="qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors">qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors</option></select></label>
+        <label title="The selected VAE handles video reference encoding and every video decode pass.">Video VAE<select id="pb_video_vae_choice"><option value="sol_int8">Sol VAE INT8 (lower VRAM)</option><option value="sol_fp16">Sol VAE FP16</option><option value="minimax_h3_video_vae_fp16.safetensors">Original video VAE</option></select></label>
+        <label>Audio VAE<select id="pb_audio_vae"><option value="minimax_h3_audio_vae_fp32.safetensors">minimax_h3_audio_vae_fp32.safetensors</option></select></label>
+        <label>Latent upscale model<select id="pb_latent_upscale_model">
         <option value="minimax_h3_latent_upscaler_3d_bf16.safetensors">Original BF16 (legacy checkpoint)</option>
         <option value="minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors" selected>v1 BF16 - 691 MB</option>
         <option value="minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors">v1 FP16 - 691 MB</option>
         <option value="minimax_h3_latent_upscaler_3d_conv_v1_fp32.pth">v1 FP32 - 1.38 GB</option>
       </select><small>Native H3 upscaler; same checkpoints on the RunPod volume. ComfyUI chooses inference precision automatically.</small></label>
-      <label><input id="pb_rtx_upscale" type="checkbox"> Use RTX video upscale</label>
-      <label><input id="pb_diagnostic_frames" type="checkbox"> Save first-pass and pre-RTX diagnostic frames</label>
-    </div>
-    <section class="pbSeedAttention">
-      <h4>Seed, attention, and cache</h4>
-      <div class="fields">
-        <label><input id="pb_seed_random" type="checkbox" checked> Random seed each run</label>
-        <label>Seed<input id="pb_seed" type="number" min="0" max="9007199254740991" step="1" value="123456789"></label>
-        <label>Attention<select id="pb_attention"><option value="auto" selected>Auto (Sage → native)</option><option value="sol-attn">Sol-Attn</option><option value="sage">Sage</option><option value="native">Native</option></select></label>
-    <label>Video decoder<select id="pb_video_decoder"><option value="sol_int8">Sol VAE INT8 (lower VRAM)</option><option value="sol_fp16">Sol VAE FP16</option><option value="original">Original VAE</option></select></label>
-    <label title="124-frame windows, 39-frame overlap, pyramid blending and FreeNoise. Applies only to the second sampling pass when latent upscale is enabled. "><input id="pb_context_windows" type="checkbox"> Refinement context windows (124 / 39 frames)</label>
       </div>
-    </section>
-
-  </div>
+      <div class="runBar"><button type="button" onclick="pbLoadGenerationOptions()">Refresh model dropdowns</button><span id="pb_model_status" class="trimMeta" role="status">Load models from the H3 volume.</span></div>
+      <p class="hint">Local ComfyUI uses the model profile configured in Settings.</p>
+    </div>
+  </details>
+  <details class="card h3Section" id="pb_generation" open>
+    <summary><span><strong>Generation Settings</strong></span><span class="h3SectionChevron" aria-hidden="true">⌄</span></summary>
+    <div class="h3SectionBody">
+      <div class="pbPresetBar">
+        <label>Generation preset<select id="promptbook_preset_select"><option value="">Choose preset</option></select></label>
+        <button type="button" onclick="pbLoadGenerationPreset()">Load preset</button>
+        <button type="button" onclick="pbSaveGenerationPreset()">Save preset</button>
+      </div>
+      <div class="fields">
+        <label title="Where the source clip begins, in seconds.">Start Seconds<input id="pb_start" type="number" min="0" step="0.1" value="0"></label>
+        <label title="Generated video length of at least 1 second, measured from Start Seconds.">Duration Seconds<input id="pb_duration" type="number" min="1" step="0.1" value="15"></label>
+        <label title="Aspect sent to the H3 resolution selector. Picking a scene fills this from the clip until you change it.">Aspect Ratio<select id="pb_aspect_ratio"><option value="1:1 (Square)">1:1 — Square</option><option value="2:3 (Portrait Photo)">2:3 — Portrait Photo</option><option value="3:2 (Photo)">3:2 — Photo</option><option value="3:4 (Portrait Standard)">3:4 — Portrait Standard</option><option value="4:3 (Standard)">4:3 — Standard</option><option value="9:16 (Portrait Widescreen)">9:16 — Vertical / Portrait Widescreen</option><option value="16:9 (Widescreen)" selected>16:9 — Widescreen</option><option value="21:9 (Ultrawide)">21:9 — Ultrawide</option></select></label>
+      </div>
+      <details class="h3ControlGroup h3ModelGroup" id="pb_sampling" data-layout-details open>
+        <summary>Sampling</summary>
+        <div>
+          <div class="fields">
+            <label>Sampler<select id="pb_sampler"><option value="euler">Euler</option></select></label>
+            <label>Scheduler<select id="pb_scheduler"><option value="simple">Simple</option></select></label>
+            <label title="Leave blank to use the workflow default.">Video sigma shift<input id="pb_shift_video" type="number" min="0.01" max="100" step="0.01" placeholder="Workflow default"></label>
+            <label title="Leave blank to use the workflow default.">Audio sigma shift<input id="pb_shift_audio" type="number" min="0.01" max="100" step="0.01" placeholder="Workflow default"></label>
+            <label>Steps<input id="pb_steps" type="number" min="1" step="1" value="8"></label>
+            <label class="h3Switch"><input id="pb_pass1_split_enabled" type="checkbox" role="switch"> Split first-pass sigmas</label>
+            <label>First-pass steps before split<input id="pb_pass1_split" type="number" min="1" step="1" value="6"></label>
+            <label>Second-pass schedule<select id="pb_second_pass_schedule"><option value="sigmas" selected>Existing sigma schedule</option><option value="basic">BasicScheduler after latent upscale</option></select></label>
+            <label title="Low-noise refinement preserves the completed first pass; remaining sigmas uses a split schedule.">Second-pass sigmas<select id="pb_second_pass_sigma"><option value="1" selected>1 — 3 refine steps</option><option value="2">2 — 4 refine steps</option><option value="3">3 — 5 refine steps</option><option value="4">4 — remaining sigmas</option><option value="5">5 — 8 refine steps</option><option value="6">Custom steps and starting sigma</option><option value="7">Custom sigma list</option></select></label>
+            <label>Refinement steps<input id="pb_refine_steps" type="number" min="1" max="1000" step="1" value="4"></label>
+            <label>Starting sigma<input id="pb_refine_start_sigma" type="number" min="0.000001" max="1" step="any" value="0.45"></label>
+            <label title="Enter a strictly decreasing list from at most 1 to 0. The step count is one fewer than the number of values.">Custom sigmas<input id="pb_refine_sigmas" type="text" value="0.45, 0.3, 0.15, 0"></label>
+            <label>Second-pass scheduler<select id="pb_second_pass_scheduler"><option value="linear_quadratic" selected>Linear Quadratic</option><option value="simple">Simple</option><option value="beta">Beta</option><option value="normal">Normal</option><option value="sgm_uniform">SGM Uniform</option><option value="karras">Karras</option><option value="exponential">Exponential</option><option value="ddim_uniform">DDIM Uniform</option><option value="kl_optimal">KL Optimal</option></select></label>
+            <label>Second-pass steps<input id="pb_second_pass_steps" type="number" min="1" max="1000" step="1" value="3"></label>
+            <label>Second-pass denoise<input id="pb_second_pass_denoise" type="number" min="0.001" max="1" step="any" value="0.3"></label>
+          </div>
+        </div>
+      </details>
+      <details class="h3ControlGroup h3ModelGroup" id="pb_resolution" data-layout-details>
+        <summary>Resolution and output</summary>
+        <div>
+          <div class="fields">
+            <label>First-pass size (MP)<input id="pb_megapixels" type="number" min="0.2" max="2" step="0.05" value="0.2"></label>
+            <label class="h3Switch"><input id="pb_latent_upscale" type="checkbox" role="switch"> Use latent upscale / second pass</label>
+            <label>Final size (MP)<input id="pb_final_megapixels" type="number" min="0.2" max="2" step="0.05" value="0.9"></label>
+            <label>Reference video detail<select id="pb_reference_resolution"><option value="generation">Match first-pass size</option></select></label>
+            <label class="h3Switch"><input id="pb_rtx_upscale" type="checkbox" role="switch"> Use RTX video upscale</label>
+            <label title="The other edge follows the generation aspect ratio; 1920 gives 1920×1080 for 16:9.">RTX output long edge (px)<input id="pb_rtx_long_edge" type="number" min="256" max="4096" step="8" value="1920"></label>
+            <label class="h3Switch"><input id="pb_diagnostic_frames" type="checkbox" role="switch"> Save first-pass and pre-RTX diagnostic frames</label>
+          </div>
+        </div>
+      </details>
+      <details class="h3ControlGroup h3ModelGroup" id="pb_attention_settings" data-layout-details>
+        <summary>Seed, attention, and cache</summary>
+        <div>
+          <div class="fields">
+            <label class="h3Switch"><input id="pb_seed_random" type="checkbox" role="switch" checked> Random seed each run</label>
+            <label>Seed<input id="pb_seed" type="number" min="0" max="9007199254740991" step="1" value="123456789"></label>
+            <label>Attention<select id="pb_attention"><option value="auto" selected>Auto (Sage + H3 Sol → native)</option><option value="sol-attn">Sol-Attn</option><option value="sage">Sage + H3 Sol</option><option value="native">Native</option></select></label>
+          </div>
+        </div>
+      </details>
+      <details class="h3ControlGroup h3ModelGroup" id="pb_context_settings" data-layout-details>
+        <summary>Context windows</summary>
+        <div>
+          <div class="fields">
+            <label class="h3Switch" title="Applies during latent upscale refinement. "><input id="pb_context_windows" type="checkbox" role="switch"> Refinement context windows</label>
+          </div>
+          <div class="fields" id="pb_context_options">
+            <label>Window length (frames)<input id="pb_context_length" type="number" max="16384" min="22" step="17" value="124"></label>
+            <label>Overlap (frames)<input id="pb_context_overlap" type="number" max="16384" min="5" step="17" value="39"></label>
+            <label>Window blending<select id="pb_context_fuse_method"><option value="pyramid">Pyramid</option><option value="relative">Relative</option><option value="flat">Flat</option><option value="overlap-linear">Overlap linear</option></select></label>
+            <label class="h3Switch"><input id="pb_context_freenoise" type="checkbox" checked> FreeNoise</label>
+            <label class="h3Switch" title="Assign combined conditioning regions to individual windows."><input id="pb_context_split_conds" type="checkbox"> Split conditioning by window</label>
+          </div>
+        </div>
+      </details>
+    </div>
+  </details>
   <div class="card" id="pb_run">
     <h3>Run on MiniMax H3</h3>
     <div class="pbSend">
+      <label title="Use the original audio from the selected scene trim, or generate a new soundtrack using it as a reference.">Output audio<select id="pb_scene_audio_mode"><option value="passthrough" selected>Original video sound</option><option value="reference">Generate new sound</option></select></label>
+      <label class="generationTargetSwitch"><span>RunPod</span><input id="pb_local_target" type="checkbox" role="switch" aria-label="Use local ComfyUI for Prompt Book" onchange="setGenerationTarget(this.checked?'local':'runpod')"><span>Local ComfyUI</span></label>
       <button id="pb_run_button" class="pbPrimary" type="button" onclick="runPromptBook()">Send to MiniMax H3</button>
       <span id="promptbook_status" class="pbNote">Pick a subject and a scene.</span>
     </div>
@@ -553,9 +623,10 @@
     <div id="promptbook_output_empty" class="outputEmpty">Completed Prompt Book outputs will appear here.</div>
     <div id="promptbook_output_grid" class="outputGrid"></div>
   </div>
-  <div class="card" id="pb_lora_section">
-    <h3>LoRAs</h3>
-    <div class="h3LoraPanel">
+  <details class="card h3Section" id="pb_lora_section">
+    <summary><span><strong>LoRAs</strong></span><span class="h3SectionChevron" aria-hidden="true">⌄</span></summary>
+    <div class="h3SectionBody">
+    <details class="h3LoraSubsection" open><summary>Original LoRAs <span class="h3SectionChevron" aria-hidden="true">⌄</span></summary><div class="h3LoraPanel">
       <div class="cardTitleRow"><h4>H3 LoRA Library</h4><button type="button" onclick="pbLoadLoraLibrary(true)">Refresh library</button></div>
       <p class="hint">LoRAs are uploaded to the H3 volume at <code>/runpod-volume/models/loras/H3</code>. Only enabled LoRAs added here are sent with Prompt Book jobs. Existing files are never overwritten without confirmation.</p>
       <div class="h3LoraUploadGrid">
@@ -577,8 +648,11 @@
       <div id="pb_lora_active" class="h3LoraActive"></div>
       <p class="trimMeta" id="pb_lora_status">Choose a LoRA from the H3 volume and add it to this Prompt Book run.</p>
       <textarea id="pb_loras" class="hidden" aria-hidden="true">[]</textarea>
+    </div></details>
+    <details class="h3LoraSubsection" open><summary>Power LoRAs · MLP energy patches <span class="h3SectionChevron" aria-hidden="true">⌄</span></summary><div class="h3PowerLoraPanel" data-power-prefix="pb"></div></details>
+    <details class="h3LoraSubsection" open><summary>Girl RefMods <span class="h3SectionChevron" aria-hidden="true">⌄</span></summary><div class="h3LoraPanel" data-refmod-prefix="pb"></div></details>
     </div>
-  </div>
+  </details>
 
 </section>
 
@@ -594,17 +668,21 @@
   </div>
   <pre id="log"></pre>
 </section>
-<script src="/static/app.js?v=16.29"></script>
-<script src="/static/prompt_book.js?v=16.30"></script>
-<script src="/static/h3_attention_profiles.js?v=16.24"></script>
-<script src="/static/dashboard.js?v=15.89"></script>
+<script src="/static/local_comfy.js?v=3"></script>
+<script src="/static/h3_power_loras.js?v=2"></script>
+<script src="/static/h3_refmods.js?v=2"></script>
+<script src="/static/app.js?v=16.48"></script>
+<script src="/static/prompt_book.js?v=16.48"></script>
+<script src="/static/h3_attention_profiles.js?v=16.39"></script>
+<script src="/static/dashboard.js?v=16.45"></script>
 <script src="/static/h3_job.js?v=16.01"></script>
-<script src="/static/h3_variants.js?v=16.28"></script>
+<script src="/static/h3_variants.js?v=16.46"></script>
 <script src="/static/h3_media_sections.js?v=16.26"></script>
-<script src="/static/workspace.js?v=16.15"></script>
-<script src="/static/monitor_jobs.js?v=16.14"></script>
+<script src="/static/workspace.js?v=16.46"></script>
+<script src="/static/monitor_jobs.js?v=16.31"></script>
+<script src="/static/runpod_batch.js?v=16.40"></script>
 <script>for(const id of ['h3_fl2va_model','h3_ref2va_model','h3_megapixels','h3_attention'])document.getElementById(id)?.addEventListener('change',updateH3QualityNotice);</script>
 <script src="/static/grok_enhancer.js?v=16.19"></script>
-<script src="/static/h3_acceleration.js?v=16.24"></script>
+<script src="/static/h3_acceleration.js?v=16.42"></script>
 </body>
 </html>

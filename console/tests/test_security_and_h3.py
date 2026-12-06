@@ -16,6 +16,66 @@ import app as media_console
 
 
 class SecurityAndH3Tests(unittest.TestCase):
+    def test_h3_selected_video_sound_routes_only_to_output(self):
+        request = {'settings': {'runpod_api_key': 'key', 'h3_endpoint_id': 'test-h3'},
+                   'task': 'r2v', 'prompt': 'A toy robot.', 'turbo_enabled': False,
+                   'reference_video_paths': ['first.mp4', 'selected.mp4'],
+                   'reference_video_audio': [True, True], 'output_video_audio': 2,
+                   'reference_audio_paths': ['standalone.wav'], 'use_reference_audio_as_output': True}
+        with (mock.patch.object(media_console, 'configured_s3_helper', return_value=object()),
+              mock.patch.object(media_console.prompt_book_h3, 'video_has_audio', side_effect=[True, False])):
+            url = '/api/payload/preview/h3'
+            active = self.client.post(url, json=request)
+            self.assertEqual(active.status_code, 200, active.text)
+            payload = active.json()['payload']
+            self.assertNotIn('crop_input_images', payload)
+            self.assertEqual(payload['reference_video_audio'], [True, False])
+            self.assertEqual(payload['passthrough_video_audio'], [False, True])
+            self.assertFalse(payload['use_reference_audio_as_output'])
+            silent = self.client.post(url, json=request)
+            self.assertEqual(silent.status_code, 200, silent.text)
+            self.assertTrue(silent.json()['payload']['mute_output_audio'])
+            self.assertNotIn('passthrough_video_audio', silent.json()['payload'])
+            invalid = self.client.post(url, json={**request, 'output_video_audio': 3})
+            self.assertEqual(invalid.status_code, 400, invalid.text)
+
+    def test_dashboard_layouts_preserve_current_layout_and_migrate_presets(self):
+        card = {'id': 'promptbook:pb_models:1', 'width': 3, 'collapsed': False,
+                'locked': True, 'details': {'pb_sampling': False}}
+        newer = {'id': 'promptbook:pb_generation:2', 'width': 6, 'collapsed': False, 'locked': False}
+        path = Path(self.temp_dir.name) / 'dashboard_layouts.json'
+        with mock.patch.object(media_console, 'DASHBOARD_LAYOUTS_PATH', path):
+            route = '/api/dashboard-layouts/promptbook'
+            self.assertEqual(self.client.put(route, json={
+                'current': [card], 'presets': [{'name': 'Editing', 'cards': [card]}]
+            }).status_code, 200)
+            self.assertEqual(self.client.put(route, json={
+                'import': True, 'current': [newer],
+                'presets': [{'name': 'Editing', 'cards': [newer]}, {'name': 'Legacy', 'cards': [newer]}]
+            }).status_code, 200)
+            self.assertEqual(self.client.put('/api/dashboard-layouts/h3', json={'current': []}).status_code, 200)
+            state = self.client.get('/api/dashboard-layouts').json()
+            self.assertEqual(state['h3']['current'], [])
+            self.assertEqual(state['promptbook']['current'], [card])
+            presets = {preset['name']: preset['cards'] for preset in state['promptbook']['presets']}
+            self.assertEqual(presets['Editing'], [card])
+            self.assertEqual(presets['Legacy'][0]['id'], newer['id'])
+
+    def test_h3_layout_round_trips_subsection_order(self):
+        card = {'id': 'h3:models:1', 'width': 6, 'collapsed': False,
+                'details': {'h3-group-sampling': False, 'h3-group-frame-size-duration': True},
+                'subsection_order': ['h3-group-sampling', 'h3-group-frame-size-duration']}
+        path = Path(self.temp_dir.name) / 'dashboard_layouts.json'
+        with mock.patch.object(media_console, 'DASHBOARD_LAYOUTS_PATH', path):
+            route = '/api/dashboard-layouts/h3'
+            response = self.client.put(route, json={'current': [card], 'presets': [{'name': 'H3', 'cards': [card]}]})
+            self.assertEqual(response.status_code, 200, response.text)
+            stored = self.client.get('/api/dashboard-layouts').json()['h3']
+            self.assertEqual(stored['current'][0]['subsection_order'], card['subsection_order'])
+            self.assertEqual(stored['presets'][0]['cards'][0], stored['current'][0])
+            invalid = {**card, 'subsection_order': ['h3-group-sampling'] * 2}
+            self.assertEqual(self.client.put(route, json={'current': [invalid]}).status_code, 400)
+
     def test_grok_route_resolves_image_but_does_not_send_local_path(self):
         import grok_enhancer
         from PIL import Image
@@ -79,6 +139,24 @@ class SecurityAndH3Tests(unittest.TestCase):
         self.assertTrue(payload['loras'][0]['name'].endswith('active.safetensors'))
         self.assertNotIn('private-xai-key', json.dumps(payload))
 
+    def test_power_loras_preserve_manual_rows_and_filter_disabled_rows(self):
+        request = {'settings': {'runpod_api_key': 'key', 'h3_endpoint_id': 'test'},
+                   'task': 't2v', 'prompt': 'A toy robot', 'turbo_enabled': False,
+                   'power_loras': [
+                       {'name': 'motion_booster_v2_mlp_e995_r8.safetensors', 'strength': -1.25, 'enabled': True},
+                       {'name': 'animeNSFW_e995_r8.safetensors', 'strength': 0.8, 'enabled': False}],
+                   'power_lora_balance': True, 'power_lora_quantized': 'auto', 'power_lora_adaln': 'auto'}
+        with mock.patch.object(media_console, 'configured_s3_helper', return_value=object()):
+            result = self.client.post('/api/payload/preview/h3', json=request)
+            invalid = self.client.post('/api/payload/preview/h3', json={**request,
+                'power_loras': [{'name': 'animeNSFW_e995_r8.safetensors', 'strength': -1}]})
+        self.assertEqual(result.status_code, 200, result.text)
+        payload = result.json()['payload']
+        self.assertEqual(payload['power_loras'], [
+            {'name': 'H3/motion_booster_v2_mlp_e995_r8.safetensors', 'strength': -1.25}])
+        self.assertTrue(payload['power_lora_balance'])
+        self.assertEqual(invalid.status_code, 400)
+
     def test_grok_route_returns_enhanced_prompt(self):
         import grok_enhancer
         response = mock.Mock(status_code=200)
@@ -130,13 +208,18 @@ class SecurityAndH3Tests(unittest.TestCase):
         helper = mock.Mock()
         body = StreamingBody(io.BytesIO(b'part'), 4)
         helper.call.return_value = {'Body': body, 'ContentLength': 4, 'ContentRange': 'bytes 2-5/10'}
-        with mock.patch.object(media_console, 'require_named_s3', return_value=('h3', helper)), mock.patch.object(media_console, 's3_object_metadata', return_value={'ContentLength': 10}):
+        with mock.patch.object(media_console, 'require_named_s3', return_value=('h3', helper)), mock.patch.object(media_console, 's3_object_metadata', return_value={'ContentLength': 10}) as metadata:
             response = self.client.get('/api/s3/preview?key=test.mp4&storage=h3', headers={'Range': 'bytes=2-5'})
             self.assertEqual(response.status_code, 206)
             self.assertEqual(response.content, b'part')
             self.assertEqual(response.headers['content-range'], 'bytes 2-5/10')
             helper.call.assert_called_once_with('get_object', Bucket=helper.bucket, Key='test.mp4', Range='bytes=2-5')
             self.assertTrue(body._raw_stream.closed)
+            metadata.assert_not_called()
+            head = self.client.head('/api/s3/preview?key=test.mp4&storage=h3')
+            self.assertEqual(head.status_code, 200)
+            self.assertEqual(head.headers['content-length'], '10')
+            self.assertEqual(head.content, b'')
             self.assertEqual(self.client.get('/api/s3/preview?key=test.mp4', headers={'Range': 'bytes=0-1,3-4'}).status_code, 416)
 
     def test_dated_workflow_payload_and_preupload_validation(self):
@@ -260,6 +343,7 @@ class SecurityAndH3Tests(unittest.TestCase):
                 "source_video_path": "source.mkv", "mask_path": "mask.mp4", "width": 832, "height": 480,
                 "ref2va_model": "chosen_ref2va.safetensors", "sampler": "euler", "scheduler": "simple",
                 "steps": 8, "turbo_enabled": True, "turbo_family": "lightx2v",
+                "shift_video": 8.5, "shift_audio": 4.25,
                 "turbo_lora": "minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors"}
         with (mock.patch.object(media_console, "video_probe", return_value={"fps": 24}),
               mock.patch.object(media_console, "samimate_frame_count", return_value=48),
@@ -276,6 +360,7 @@ class SecurityAndH3Tests(unittest.TestCase):
         self.assertEqual(p['steps'], 8)
         self.assertTrue(p['turbo_enabled'])
         self.assertEqual(p['sampler'], 'euler')
+        self.assertEqual((p['shift_video'], p['shift_audio']), (8.5, 4.25))
 
     def test_full_h3_preview_does_not_submit_or_upload(self):
         data = {"settings": {"runpod_api_key": "key", "h3_endpoint_id": "test-h3"},
@@ -774,14 +859,17 @@ class SecurityAndH3Tests(unittest.TestCase):
             mock.patch.object(media_console, "submit", side_effect=fake_submit),
             mock.patch.object(media_console, "h3_asset_payload", return_value={"data": "mock"}),
             mock.patch.object(media_console, "record_job_event"),
-            mock.patch.object(media_console.random, "randint", side_effect=[111, 222]),
+            mock.patch.object(media_console.random, "randint", side_effect=[111, 222, 333]),
         ):
             first = self.client.post("/api/run/h3", json={**base, "seed": -1})
             second = self.client.post("/api/run/h3", json={**base, "seed": 123, "seed_random": True})
+            third = self.client.post("/api/run/h3", json={**base, "seed": ""})
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(third.status_code, 200, third.text)
         self.assertEqual(captured[0]["seed"], 111)
         self.assertEqual(captured[1]["seed"], 222)
+        self.assertEqual(captured[2]["seed"], 333)
         self.assertGreaterEqual(captured[0]["seed"], 0)
 
     def test_identical_h3_submissions_are_each_submitted(self):
@@ -1239,7 +1327,7 @@ class SecurityAndH3Tests(unittest.TestCase):
         with mock.patch.object(media_console, "require_named_s3", return_value=("h3", helper)):
             result = self.client.get(
                 "/api/s3/browse",
-                params={"sort_by": "modified", "sort_dir": "desc", "storage": "h3"},
+                params={"sort_by": "modified", "sort_dir": "desc", "storage": "h3", "folder_dates": True},
             )
         self.assertEqual(result.status_code, 200, result.text)
         folders = [item for item in result.json()["items"] if item["is_dir"]]
