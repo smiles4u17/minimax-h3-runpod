@@ -389,6 +389,83 @@ def _apply_power_loras(workflow: dict[str, Any], payload: dict[str, Any], model:
     return ["9171", 0]
 
 
+def _apply_refmods(workflow: dict[str, Any], payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Append saved RefMods to every sampling pass's conditioning."""
+    rows = payload.get("refmods") or []
+    if not isinstance(rows, list) or len(rows) > 8:
+        raise InputError("refmods must be an array of at most eight items")
+    active: list[dict[str, Any]] = []
+    for item in rows:
+        if not isinstance(item, dict) or "name" not in item:
+            raise InputError("Each RefMod needs a name")
+        if item.get("enabled") is False:
+            continue
+        name = _normalize_lora_name(str(item["name"]))
+        if not name.lower().endswith(".safetensors"):
+            raise InputError("RefMods must use .safetensors files")
+        try:
+            strength = float(item.get("strength", 1))
+            raw_copies = item.get("copies", 1)
+            copies = int(raw_copies)
+            if str(raw_copies) not in {str(copies), f"{copies}.0"}:
+                raise ValueError("copies must be a whole number")
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise InputError("Invalid RefMod strength or copies") from exc
+        components = str(item.get("components") or "All")
+        if not math.isfinite(strength) or not 0 <= strength <= 1:
+            raise InputError("RefMod strength must be between 0 and 1")
+        if not 1 <= copies <= 10 or components not in {"All", "Visual", "Audio"}:
+            raise InputError("Invalid RefMod copies or components")
+        if strength == 0:
+            continue
+        if not _model_exists("refmods", name):
+            raise InputError(f"RefMod is not installed in models/refmods: {name}")
+        active.append({"name": name, "strength": strength, "copies": copies,
+                       "components": components})
+    if not active:
+        return []  # No loader or apply node: the original conditioning is unchanged.
+    inputs: dict[str, Any] = {"show_info": False, "max_total_tokens": 0}
+    for index in range(1, 9):
+        row = active[index - 1] if index <= len(active) else None
+        inputs.update({f"mod_{index}": row["name"][:-12] if row else "(none)",
+                       f"strength_{index}": row["strength"] if row else 1.0,
+                       f"copies_{index}": row["copies"] if row else 1})
+        if row:
+            inputs.update({f"components_{index}": row["components"],
+                           f"visual_strength_{index}": 1.0,
+                           f"audio_strength_{index}": 1.0})
+    workflow["9700"] = {"class_type": "MiniMaxH3RefModsLoader", "inputs": inputs,
+                        "_meta": {"title": "API H3 RefMods"}}
+    applied: dict[tuple[str, int], list[Any]] = {}
+
+    def append(source: list[Any]) -> list[Any]:
+        key = (str(source[0]), int(source[1]))
+        if key in applied:
+            return applied[key]
+        source_node = workflow[key[0]]
+        if source_node["class_type"] == "MiniMaxH3AddGuide":
+            source_node["inputs"]["positive"] = append(source_node["inputs"]["positive"])
+            return source
+        if source_node["class_type"] == "ComfySwitchNode":
+            for branch in ("on_false", "on_true"):
+                source_node["inputs"][branch] = append(source_node["inputs"][branch])
+            return source
+        node_id = str(9701 + len(applied))
+        workflow[node_id] = {"class_type": "MiniMaxH3RefModApply", "inputs": {
+            "conditioning": source, "mods": ["9700", 0], "override": False,
+            "retention": 1.0, "curve_direction": "constant", "scramble_seed": -1,
+            "curve_shape": "linear", "curve_value": 1.0, "graph_preset": "(none)",
+            "scramble_mode": "shuffle", "scramble_keep": 1, "max_total_tokens": 0,
+            "save_preset_as": ""}, "_meta": {"title": "API H3 RefMods before sampler"}}
+        applied[key] = [node_id, 0]
+        return applied[key]
+
+    for node in list(workflow.values()):
+        if node["class_type"] == "BasicGuider":
+            node["inputs"]["conditioning"] = append(node["inputs"]["conditioning"])
+    return active
+
+
 def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     gpu_name, capability = _gpu_info()
     total_vram_gb = _gpu_total_vram_gb()
@@ -832,7 +909,7 @@ def _patch_r2v(workflow: dict[str, Any], payload: dict[str, Any]) -> None:
         workflow["130"]["inputs"].pop("audio", None)
 
 
-def build_preset(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def build_preset(payload: dict[str, Any], variant_builder=None) -> tuple[dict[str, Any], dict[str, Any]]:
     payload = dict(payload)
     if payload.get('task') == 't2v_pdd_20261028':
         payload['task'] = 't2v'
@@ -844,7 +921,9 @@ def build_preset(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any
     except ValueError as exc:
         raise InputError(str(exc)) from exc
     from h3_workflow_options import workflow_options, variant_defaults, validate_reference_photos
-    from workflow_variants import apply_variant
+    if variant_builder is None:
+        from workflow_variants import apply_variant
+        variant_builder = apply_variant
     try:
         options = workflow_options(payload)
     except ValueError as exc:
@@ -894,9 +973,10 @@ def build_preset(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any
     else:
         _patch_r2v(workflow, payload)
     try:
-        metadata.update(apply_variant(workflow, payload, _materialize_asset, _model_name))
+        metadata.update(variant_builder(workflow, payload, _materialize_asset, _model_name))
     except ValueError as exc:
         raise InputError(str(exc)) from exc
+    metadata["refmods"] = _apply_refmods(workflow, payload)
     # Use one selected video VAE throughout reference encoding and every decode.
     decoder = options['video_decoder']
     if decoder != 'original':
