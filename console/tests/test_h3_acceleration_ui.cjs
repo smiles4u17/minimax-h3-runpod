@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const values = {h3_task:'fl2v', h3_sampler:'lcm', h3_scheduler:'simple', h3_steps:'8',
  h3_pass1_split:'8', h3_second_pass_sigma:'5', h3_attention:'sage', h3_attention_profile:'custom',
  h3_fl2va_model:'my-hybrid.safetensors', h3_loras:'[]', h3_acceleration_recipe:'custom'};
-const checked = {h3_cache_enabled:false, h3_latent_upscale:true, h3_no_turbo:true,
+const checked = {h3_cache_enabled:false, h3_latent_upscale:true, h3_turbo_enabled:true,
  h3_use_larry:true, h3_sparse_trained_weights:false};
 const elements = {};
 for (const id of [...Object.keys(values), ...Object.keys(checked), 'h3_acceleration_status'])
@@ -28,5 +28,6 @@ vm.runInContext(source,scope);
  values.h3_acceleration_recipe='custom'; await scope.window.choose('h3');
  assert.equal(values.h3_sampler,'lcm'); assert.equal(values.h3_fl2va_model,'my-hybrid.safetensors');
  assert.equal(checked.h3_use_larry,true);
+ assert.equal(checked.h3_turbo_enabled,true);
  console.log('LCM/custom settings preserved; recipe switching restores adapters and model');
 })().catch(error=>{console.error(error);process.exitCode=1});

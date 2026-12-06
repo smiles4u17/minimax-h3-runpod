@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const fields=['fl2va_model','ref2va_model','text_encoder','video_vae','audio_vae','decoder_vae','turbo_lora','latent_upscale_model','clip_projection'];
+const element=(value='')=>({value,checked:false,events:{},addEventListener(type,fn){this.events[type]=fn},replaceChildren(...children){this.children=children}});
+const ids=Object.fromEntries(['local_comfy_url','local_comfy_low_vram','local_comfy_status',...fields.map(x=>'local_comfy_'+x),'local_models_unet_name'].map(id=>[id,element()]));
+const targets=[element('runpod'),element('runpod'),element('runpod')];
+let saves=0;
+const context={console,document:{querySelector:()=>targets[0],querySelectorAll:()=>targets,getElementById:id=>ids[id],createElement:()=>element()},val:id=>ids[id].value,chk:id=>ids[id].checked,set:(id,value)=>ids[id].value=value,setChk:(id,value)=>ids[id].checked=value,persistSettingsSoon:()=>saves++,log:()=>{},api:async()=>({node_count:3,models:{unet_name:['local.safetensors']}})};
+vm.createContext(context);vm.runInContext(fs.readFileSync('static/local_comfy.js','utf8'),context);
+context.applyLocalComfySettings({generation_target:'local',local_comfy:{url:'http://localhost:8188',models:{fl2va_model:'small.safetensors'},low_vram:true}});
+assert(targets.every(x=>x.value==='local'));
+assert.equal(context.gatherLocalComfySettings().local_comfy.models.fl2va_model,'small.safetensors');
+targets[1].value='runpod';targets[1].events.change();
+assert(targets.every(x=>x.value==='runpod'));assert.equal(saves,1);
+(async()=>{await context.checkLocalComfy();assert.equal(ids.local_models_unet_name.children[0].value,'local.safetensors');assert.match(ids.local_comfy_status.textContent,/Connected/);console.log('Local ComfyUI settings, destination sync and model discovery passed')})().catch(error=>{console.error(error);process.exitCode=1});

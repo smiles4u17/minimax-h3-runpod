@@ -16,6 +16,7 @@ ARG VHS_REF=4ee72c065db22c9d96c2427954dc69e7b908444b
 ARG H3_LOWVRAM_REF=f34cb9b8311ab1a1df31e9aa3c74bcd851c7bd36
 ARG H3_POWER_LORA_REF=016b4b3f9ff1580bc31272dc82f986a7e47af8db
 ARG H3_SOL_ATTN_REF=930a4d6e432ff8b8ed5e30ff2f72519b92d69bdf
+ARG H3_REFMOD_REF=517e8c419a8584fbf69fceb487bc39d83e6a6ec8
 
 ENV COMFY_ROOT=/comfyui \
     COMFY_URL=http://127.0.0.1:8188 \
@@ -67,6 +68,8 @@ RUN set -eux; \
       https://github.com/cicalooo/ComfyUI-H3-PowerLoraStack.git "$H3_POWER_LORA_REF"; \
     install_node /comfyui/custom_nodes/ComfyUI-sol-attn \
       https://github.com/Saganaki22/ComfyUI-sol-attn.git "$H3_SOL_ATTN_REF"; \
+    install_node /comfyui/custom_nodes/ComfyUI-MiniMaxH3Mod \
+      https://github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod.git "$H3_REFMOD_REF"; \
     install_node /comfyui/custom_nodes/ComfyUI-H3-Multishot \
       https://github.com/jlucasmcrell/ComfyUI-H3-Multishot.git d7d197709fc93c1afb125e3db1dfd4ac0ae28c60; \
     install_node /comfyui/custom_nodes/Nvidia_RTX_Nodes_ComfyUI \

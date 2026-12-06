@@ -6,6 +6,7 @@ runpod_volume:
   clip: models/clip
   vae: models/vae
   loras: models/loras
+  refmods: models/refmods
   upscale_models: models/upscale_models
 
   latent_upscale_models: models/latent_upscale_models

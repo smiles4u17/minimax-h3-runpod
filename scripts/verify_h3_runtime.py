@@ -18,6 +18,7 @@ checks = {
     "custom_nodes/h3_pdd/pdd_node.py": ['H3PDDAcceleration', 'strict_schedule'],
     "custom_nodes/ComfyUI-H3-PowerLoraStack/h3lora/nodes.py": ['"H3PowerLoraStack": H3PowerLoraStack'],
     "custom_nodes/ComfyUI-sol-attn/minimax.py": ['"MiniMaxH3MemoryEfficientSolAttentionPatch": MiniMaxH3MemoryEfficientSolAttentionPatch'],
+    "custom_nodes/ComfyUI-MiniMaxH3Mod/nodes.py": ['class MiniMaxH3RefModsLoader', 'class MiniMaxH3RefModApply'],
 }
 for filename, markers in checks.items():
     source = (root / filename).read_text(encoding="utf-8")

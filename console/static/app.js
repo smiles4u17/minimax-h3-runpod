@@ -19,15 +19,40 @@ function formatApiError(text){
   return text;
 }
 async function api(url,opts={}){const r=await fetch(url,opts);if(!r.ok){let e=new Error(formatApiError(await r.text()));e.status=r.status;throw e}return r.json()}
+async function restartConsole(){
+  const button=$('restart_console');
+  if(button.disabled||!confirm('Restart the Media Console now? Wait for any local processing to finish first.'))return;
+  button.disabled=true;
+  button.setAttribute('aria-label','Restarting server');
+  try{
+    const previous=await api('/api/server/restart',{method:'POST',headers:{'X-Media-Console-Action':'restart-server'}});
+    const deadline=Date.now()+90000;
+    while(Date.now()<deadline){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      try{
+        const health=await api('/api/health',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+        if(health.ok&&health.instance&&health.instance!==previous.instance){
+          location.reload();
+          return;
+        }
+      }catch{}
+    }
+    throw new Error('The console has not come back online yet. Check its launcher window.');
+  }catch(error){
+    alert(error.status===404?'Relaunch with Run_RunPod_Media_Console_Web.bat to enable Restart Server.':error.message);
+    button.disabled=false;
+    button.setAttribute('aria-label','Restart Server');
+  }
+}
 function val(id){return $(id)?.value ?? ''}function chk(id){return id==='sam_make_masked_video'?true:!!$(id)?.checked}function set(id,v){if($(id))$(id).value=v??''}function setChk(id,v){if($(id))$(id).checked=id==='sam_make_masked_video'?true:!!v}
 function intFieldOrDefault(id, fallback){let raw=val(id).trim();if(raw==='')return fallback;let n=parseInt(raw,10);return Number.isFinite(n)?n:fallback}
 function setWanMaskPretrimmed(on){set('wan_mask_pretrimmed',on?'1':'')}
 function wanMaskPretrimmed(){return val('wan_mask_pretrimmed')==='1'}
-function showTab(id){if(!$(id))id='h3';document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));queueTabPreviewRestore(id);if(id==='h3'){void loadH3ModelLibrary(true);if(!H3_LORA_LIBRARY_LOADED){H3_LORA_LIBRARY_LOADED=true;loadH3LoraLibrary(true)}}if(id==='promptbook'&&window.loadPromptBook)window.loadPromptBook();if(id==='model_manager'&&!MODEL_MANAGER_LOADED){MODEL_MANAGER_LOADED=true;refreshModelManagerFiles(true)}if(id==='image_editor')setTimeout(()=>imageEditorDraw(),0)}
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+function showTab(id){if(!$(id))id='h3';document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));queueTabPreviewRestore(id);if(id==='h3'){void loadH3ModelLibrary(true);if(!H3_LORA_LIBRARY_LOADED){H3_LORA_LIBRARY_LOADED=true;loadH3LoraLibrary(true)}}if(id==='promptbook'&&window.loadPromptBook)window.loadPromptBook();if(id==='model_manager'&&!MODEL_MANAGER_LOADED){MODEL_MANAGER_LOADED=true;refreshModelManagerFiles(true);void restoreModelDownload()}if(id==='image_editor')setTimeout(()=>imageEditorDraw(),0)}
+document.querySelectorAll('.tabs button[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 $('h3_duration')?.addEventListener('input',()=>{updateH3ReferenceVideoFrameCaps();persistSettingsSoon()});
 async function init(){const v=await api('/api/version');$('version').textContent=v.version;setupH3ReferenceInputs();setupH3FrameInputs();setupSamimateReferences();setupH3RecentInputs();setupH3Sections();setupDrops();buildVideoTools('samimate');mountTrimVideoPreview('samimate');setupLogResize();setupSamStudio();setupBrowserEvents();setupImageEditor();SETTINGS=await api('/api/settings');applySettings();applyH3Settings(SETTINGS.h3||{},SETTINGS.h3_storage||{});setupSamimateH3Controls();setChk('h3_seed_random',SETTINGS.h3?.seed_random===true||Number(SETTINGS.h3?.seed)<0);void loadH3ModelLibrary(true);void refreshH3ComfyUIStatus(true);setupWorkflowSuite();$('h3_task')?.addEventListener('change',()=>{if(chk('h3_turbo_enabled')&&val('h3_turbo_family')==='lightx2v')selectH3TurboFamily('lightx2v');updateH3TaskUI();updateH3QualityNotice()});$('h3_turbo_enabled')?.addEventListener('change',()=>{set('h3_sampling_preset','custom');updateH3TurboUI(true)});$('h3_sampler')?.addEventListener('change',()=>{set('h3_sampling_preset','custom');updateH3TurboUI(true)});$('h3_scheduler')?.addEventListener('change',()=>{set('h3_sampling_preset','custom');updateH3QualityNotice()});$('h3_cache_enabled')?.addEventListener('change',()=>{set('h3_sampling_preset','custom');updateH3TurboUI(false)});$('h3_seed_random')?.addEventListener('change',updateH3SeedUI);$('h3_lora_file')?.addEventListener('change',h3LoraFileSelected);updateH3TaskUI();updateH3TurboUI(false);updateH3SeedUI();updateH3PreviewVisibility();applyTooltips();setLogHeight(Number(localStorage.getItem('log_height')||300));log('Web UI ready');void Promise.allSettled([loadTtsVoices(),loadPiperStatus(),loadPrompts(),loadH3SubjectLibrary(),loadBrowserFavorites(),loadCacheInfo(),loadPresets(),loadEndpointProfiles(),loadJobHistory(),refreshRecentOutputs(),browse(SETTINGS.output_dir||'')]).then(results=>{for(const result of results)if(result.status==='rejected')log('Background initialization: '+result.reason?.message)})}
-function applySettings(restore=true){
+function applySettings(restore=true){applyLocalComfySettings(SETTINGS);
   for(const k of ['grok_model','grok_system_prompt','timeout_seconds','delivery_mode','s3_endpoint_url','s3_bucket','s3_region','s3_prefix','runpod_volume_root','output_dir','cache_dir','sam_output_dir','cache_max_age_days','hf_cache_dir'])set(k,SETTINGS[k]);
   set('browser_storage',SETTINGS.browser_s3_storage||'h3');BROWSER_STORAGE=val('browser_storage')||'h3';
   let w={},sm=SETTINGS.samimate||{},sam=SETTINGS.sam||{},tts=SETTINGS.tts||{};
@@ -67,10 +92,68 @@ function setupH3Sections(){document.querySelectorAll('#h3 details.h3Section').fo
 function setupH3RecentInputs(){document.querySelectorAll('#h3 input[id$="_path"]').forEach(input=>{if(!input.dataset.recentBound){input.dataset.recentBound='1';input.addEventListener('focus',()=>showPathRecent(input));input.addEventListener('click',()=>showPathRecent(input));input.addEventListener('input',()=>showPathRecent(input))}let row=input.closest('.inlineField');if(row&&!row.querySelector('.pathRecentTrigger')){let button=document.createElement('button');button.type='button';button.className='secondaryButton pathRecentTrigger';button.textContent='Recent ▾';button.title='Choose a recently used H3 input';button.onclick=event=>togglePathRecent(input.id,event);let clear=[...row.querySelectorAll('button')].find(item=>item.textContent.trim()==='Clear');row.insertBefore(button,clear||null)}})}
 function setupH3ReferenceInputs(){let grid=$('h3_reference_grid');if(grid&&!grid.children.length)for(let i=1;i<=9;i++){let card=document.createElement('article');card.className='h3ReferenceCard';card.dataset.picture=String(i);card.innerHTML=`<div class="h3ReferenceTitle"><strong id="h3_picture${i}_label">Reference ${i}</strong><span id="h3_subject${i}_label" class="h3SubjectBadge">Optional subject</span></div><div class="inlineField"><input id="h3_reference${i}_path" placeholder="${i===1?'Image path / HTTPS URL':'Optional image path / HTTPS URL'}"><button type="button" onclick="openNativePicker('h3_reference${i}_path','image')">Browse</button><button type="button" class="secondaryButton" onclick="clearPathInput('h3_reference${i}_path');syncH3SubjectDefinitions()">Clear</button></div><div class="h3ReferencePreview h3PreviewArea"><div class="h3PreviewEmpty" id="h3_reference${i}_empty">No preview</div><img id="h3_reference${i}_preview" class="mediaPreview hidden" alt="H3 picture reference ${i} preview"></div><div class="h3SubjectControls"><label class="h3SubjectEnable"><input id="h3_subject${i}_enabled" type="checkbox"> Use as Subject</label><div class="h3SubjectIdentity"><label>Subject tag<input id="h3_subject${i}_tag" placeholder="Auto, 1, Subject 1, or a name"></label><label>Subject preset<select id="h3_subject${i}_preset"><option value="">Custom definition</option></select></label></div><label>Definition<textarea id="h3_subject${i}_definition" rows="3" placeholder="the woman with short dark hair and a blue jacket"></textarea></label><div class="h3SubjectActions"><button type="button" onclick="applyH3SubjectPreset(${i})">Recall preset</button><button type="button" onclick="saveH3SubjectPreset(${i})">Save to Subject Book</button></div></div>`;grid.appendChild(card);let path=$(`h3_reference${i}_path`),enabled=$(`h3_subject${i}_enabled`),tag=$(`h3_subject${i}_tag`),definition=$(`h3_subject${i}_definition`);path.addEventListener('input',()=>{if(!path.value.trim())clearPreviewForInput(path.id);syncH3SubjectDefinitions();persistSettingsSoon()});path.addEventListener('change',async()=>{let p=path.value.trim();if(p)try{previewForInput(path.id,await previewUrlForPath(p))}catch(e){log(`Reference ${i} preview failed: `+e.message)}syncH3SubjectDefinitions();await persistSettingsQuietly()});for(const el of [enabled,tag,definition])el.addEventListener(el===enabled?'change':'input',()=>{syncH3SubjectDefinitions();persistSettingsSoon()});bindH3ReferenceDrop(card,path,'image')}setupH3MediaReferenceInputs('video',3);setupH3MediaReferenceInputs('audio',3)}
 function setupH3MediaReferenceInputs(kind,count){let grid=$(`h3_reference_${kind}_grid`);if(!grid||grid.children.length)return;for(let i=1;i<=count;i++){let stem=`h3_reference_${kind}${i}`,label=kind==='video'?'Video':'Audio',media=kind==='video'?`<video id="${stem}_preview" class="mediaPreview hidden" controls muted></video>`:`<audio id="${stem}_preview" class="mediaPreview hidden" controls></audio>`,extra=kind==='video'?`<div class="h3VideoSettings"><label>Force FPS<input id="${stem}_force_rate" type="number" min="0" max="120" step="1" value="24" title="Set 0 to preserve the source rate."></label><label>Start frame<input id="${stem}_start_frame" type="number" min="0" step="1" value="0"></label><label>Keep every Nth<input id="${stem}_select_every_nth" type="number" min="1" max="1000" step="1" value="1"></label><label>Frame cap (auto)<input id="${stem}_frame_cap" type="number" readonly value="" title="Always matches the H3 output frame length."></label></div><label class="h3SubjectEnable"><input id="${stem}_include_audio" type="checkbox" checked> Include embedded audio as &lt;Video ${i}&gt; audio</label>`:'';let card=document.createElement('article');card.className='h3ReferenceCard';card.innerHTML=`<div class="h3ReferenceTitle"><strong id="${stem}_label">${label} reference ${i}</strong><span class="h3MediaBadge">Optional</span></div><div class="inlineField"><input id="${stem}_path" placeholder="Optional ${kind} path / HTTPS URL"><button type="button" onclick="openNativePicker('${stem}_path','${kind}')">Browse</button><button type="button" class="secondaryButton" onclick="clearPathInput('${stem}_path');updateH3ReferenceLabels()">Clear</button></div><div class="h3ReferencePreview h3PreviewArea"><div class="h3PreviewEmpty" id="${stem}_empty">No preview</div>${media}</div>${extra}`;grid.appendChild(card);let path=$(`${stem}_path`);path.addEventListener('input',()=>{if(!path.value.trim())clearPreviewForInput(path.id);updateH3ReferenceLabels();persistSettingsSoon()});path.addEventListener('change',async()=>{let p=path.value.trim();if(p)try{previewForInput(path.id,await previewUrlForPath(p))}catch(e){log(`${label} reference ${i} preview failed: `+e.message)}updateH3ReferenceLabels();await persistSettingsQuietly()});$(`${stem}_include_audio`)?.addEventListener('change',persistSettingsSoon);for(const suffix of ['force_rate','start_frame','select_every_nth'])$(`${stem}_${suffix}`)?.addEventListener('input',()=>{updateH3ReferenceVideoFrameCaps();persistSettingsSoon()});bindH3ReferenceDrop(card,path,kind)}updateH3ReferenceVideoFrameCaps()}
-function bindH3ReferenceDrop(card,path,kind){card.ondragover=e=>{e.preventDefault();card.classList.add('drag')};card.ondragleave=()=>card.classList.remove('drag');card.ondrop=async e=>{e.preventDefault();card.classList.remove('drag');await uploadFileToTarget(e.dataTransfer.files[0],path.id,kind);syncH3SubjectDefinitions();updateH3ReferenceLabels()}}
+function droppedMediaFile(transfer){
+  const file=transfer?.files?.[0];
+  if(file)return file;
+  for(const item of Array.from(transfer?.items||[])){
+    if(item.kind==='file'){
+      const candidate=item.getAsFile();
+      if(candidate)return candidate;
+    }
+  }
+  try{
+    if(transfer?.mozTypesAt?.(0)?.contains('application/x-moz-file')){
+      const candidate=transfer.mozGetDataAt('application/x-moz-file',0);
+      if(candidate instanceof File)return candidate;
+    }
+  }catch{}
+  return null;
+}
+function bindMediaDrop(card,upload){
+  card.ondragenter=card.ondragover=event=>{
+    event.preventDefault();
+    event.stopPropagation();
+    if(event.dataTransfer)event.dataTransfer.dropEffect='copy';
+    card.classList.add('drag');
+  };
+  card.ondragleave=event=>{
+    if(!card.contains(event.relatedTarget))card.classList.remove('drag');
+  };
+  card.ondrop=async event=>{
+    event.preventDefault();
+    event.stopPropagation();
+    card.classList.remove('drag');
+    const file=droppedMediaFile(event.dataTransfer);
+    if(!file){log('Drop a local file from File Explorer, or paste a media URL into the path field.');return}
+    try{await upload(file)}catch(error){log('Media upload failed: '+error.message);alert('Media upload failed: '+error.message)}
+  };
+}
+function bindH3ReferenceDrop(card,path,kind){
+  bindMediaDrop(card,async file=>{
+    await uploadFileToTarget(file,path.id,kind);
+    syncH3SubjectDefinitions();
+    updateH3ReferenceLabels();
+  });
+}
 function h3ReferencePaths(){let out=[];for(let i=1;i<=9;i++){let p=val(`h3_reference${i}_path`).trim();if(p)out.push(p)}return out}
 function h3ReferenceVideoPaths(){let out=[];for(let i=1;i<=3;i++){let p=val(`h3_reference_video${i}_path`).trim();if(p)out.push(p)}return out}
 function h3ReferenceVideoAudio(){let out=[];for(let i=1;i<=3;i++)if(val(`h3_reference_video${i}_path`).trim())out.push(chk(`h3_reference_video${i}_include_audio`));return out}
+function h3VideoSlots(){
+  return [1,2,3].filter(slot=>val(`h3_reference_video${slot}_path`).trim());
+}
+function h3OutputVideoAudio(){
+  const index=h3VideoSlots().indexOf(Number(val('h3_output_video_audio')));
+  return index<0?null:index+1;
+}
+function updateH3VideoOutputAudioOptions(){
+  const select=$('h3_output_video_audio');
+  if(!select)return;
+  const selected=select.value, slots=h3VideoSlots();
+  select.replaceChildren(new Option('Use default audio routing',''),...slots.map((slot,index)=>
+    new Option('Original sound from Video '+(index+1),String(slot))));
+  select.value=slots.includes(Number(selected))?selected:'';
+  select.disabled=!slots.length||chk('h3_local_target');
+}
 function h3OutputFrameCount(){let raw=Math.max(5,Math.round((Number(val('h3_duration'))||15)*24));return raw+(5-(raw%17))%17}
 function updateH3ReferenceVideoFrameCaps(){let cap=h3OutputFrameCount();for(let i=1;i<=3;i++)set(`h3_reference_video${i}_frame_cap`,cap)}
 function h3ReferenceVideoSettings(){let out=[],cap=h3OutputFrameCount();for(let i=1;i<=3;i++)if(val(`h3_reference_video${i}_path`).trim())out.push({force_rate:Number(val(`h3_reference_video${i}_force_rate`)||0),start_frame:intFieldOrDefault(`h3_reference_video${i}_start_frame`,0),select_every_nth:intFieldOrDefault(`h3_reference_video${i}_select_every_nth`,1),frame_load_cap:cap});return out}
@@ -79,7 +162,7 @@ function h3SubjectAssignments(){let out=[];for(let i=1;i<=9;i++)out.push({pictur
 function applyH3SubjectAssignments(items=[]){let byPicture=new Map((Array.isArray(items)?items:[]).map(x=>[Number(x?.picture),x]));for(let i=1;i<=9;i++){let item=byPicture.get(i)||{};setChk(`h3_subject${i}_enabled`,item.enabled===true);set(`h3_subject${i}_tag`,item.tag||'');set(`h3_subject${i}_definition`,item.definition||'');set(`h3_subject${i}_preset`,item.preset||'')}}
 function h3PictureNumberForSlot(slot){let number=0;for(let i=1;i<=slot;i++)if(val(`h3_reference${i}_path`).trim())number++;return val(`h3_reference${slot}_path`).trim()?number:0}
 function updateH3PictureLabels(){for(let i=1;i<=9;i++){let number=h3PictureNumberForSlot(i),label=$(`h3_picture${i}_label`);if(label)label.textContent=number?`<Picture ${number}>`:`Reference ${i}`}updateH3ReferenceLabels()}
-function updateH3ReferenceLabels(){for(const kind of ['video','audio']){let number=0;for(let i=1;i<=3;i++){let path=val(`h3_reference_${kind}${i}_path`).trim(),label=$(`h3_reference_${kind}${i}_label`);if(path)number++;if(label)label.textContent=path?`<${kind==='video'?'Video':'Audio'} ${number}>`:`${kind==='video'?'Video':'Audio'} reference ${i}`}}}
+function updateH3ReferenceLabels(){for(const kind of ['video','audio']){let number=0;for(let i=1;i<=3;i++){let path=val(`h3_reference_${kind}${i}_path`).trim(),label=$(`h3_reference_${kind}${i}_label`);if(path)number++;if(label)label.textContent=path?`<${kind==='video'?'Video':'Audio'} ${number}>`:`${kind==='video'?'Video':'Audio'} reference ${i}`}}updateH3VideoOutputAudioOptions()}
 function h3ExistingSubjectMax(){let text=val('h3_prompt');if(H3_SUBJECT_LAST_BLOCK&&text.startsWith(H3_SUBJECT_LAST_BLOCK)){let keptHeader=H3_SUBJECT_LAST_BLOCK.endsWith('\n')&&!H3_SUBJECT_LAST_BLOCK.endsWith('\n\n');text=(keptHeader?'subject_definitions:\n':'')+text.slice(H3_SUBJECT_LAST_BLOCK.length)}let max=0;for(const match of text.matchAll(/<Subject\s+(\d+)>/gi))max=Math.max(max,Number(match[1])||0);return max}
 function h3SubjectTag(raw,fallback){let value=String(raw||'').trim().replace(/^<|>$/g,'').replace(/^Subject\s+/i,'').trim();return `<Subject ${value||fallback}>`}
 function h3SubjectDefinitionEntries(){let entries=[],subject=h3ExistingSubjectMax();updateH3PictureLabels();for(let i=1;i<=9;i++){let enabled=chk(`h3_subject${i}_enabled`),definition=val(`h3_subject${i}_definition`).trim(),path=val(`h3_reference${i}_path`).trim(),picture=h3PictureNumberForSlot(i),badge=$(`h3_subject${i}_label`),rawTag=val(`h3_subject${i}_tag`).trim();if(!enabled){if(badge){badge.textContent='Optional subject';badge.classList.remove('active')}continue}let tag=rawTag?h3SubjectTag(rawTag,''):h3SubjectTag('',++subject);if(badge){badge.textContent=tag;badge.classList.add('active')}if(!path||!definition||!picture)continue;let body=definition.replace(/^<Subject\s+[^>]+>\s*(?:is\s*)?/i,'').trim().replace(/<Picture\s+\d+>/gi,`<Picture ${picture}>`).replace(/[.\s]+$/,'');if(!/<Picture\s+\d+>/i.test(body))body+=`, whose appearance comes from <Picture ${picture}>`;entries.push({tag,line:`${tag} is ${body}.`,explicit:!!rawTag})}return entries}
@@ -87,7 +170,7 @@ function h3SubjectDefinitionLines(){return h3SubjectDefinitionEntries().map(x=>x
 function h3SubjectDefinitionsBlock(){let lines=h3SubjectDefinitionLines();return lines.length?'subject_definitions:\n'+lines.join('\n')+'\n\n':''}
 function escapeH3Regex(value){return String(value).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}
 function syncH3SubjectDefinitions({persist=false}={}){let promptEl=$('h3_prompt');if(!promptEl)return;let body=promptEl.value;if(H3_SUBJECT_LAST_BLOCK&&body.startsWith(H3_SUBJECT_LAST_BLOCK)){let keptHeader=H3_SUBJECT_LAST_BLOCK.endsWith('\n')&&!H3_SUBJECT_LAST_BLOCK.endsWith('\n\n');body=(keptHeader?'subject_definitions:\n':'')+body.slice(H3_SUBJECT_LAST_BLOCK.length)}let entries=h3SubjectDefinitionEntries();for(const entry of entries.filter(x=>x.explicit)){let pattern=new RegExp(`(^|\\n)\\s*${escapeH3Regex(entry.tag)}\\s+is\\s+[^\\n]*(?:\\n\\s*)?`,'gi');body=body.replace(pattern,'$1')}let lines=entries.map(x=>x.line).join('\n');if(lines&&/^subject_definitions:\s*\n/i.test(body)){let headerEnd=body.indexOf('\n')+1;H3_SUBJECT_LAST_BLOCK='subject_definitions:\n'+lines+'\n';promptEl.value=H3_SUBJECT_LAST_BLOCK+body.slice(headerEnd)}else{H3_SUBJECT_LAST_BLOCK=lines?'subject_definitions:\n'+lines+'\n\n':'';promptEl.value=H3_SUBJECT_LAST_BLOCK+body}let enabled=h3SubjectAssignments().filter(x=>x.enabled),ready=entries.length,status=$('h3_subject_prompt_status');if(status)status.textContent=enabled.length?`${ready} subject definition${ready===1?'':'s'} linked${ready<enabled.length?' — add an image and definition to complete the remaining subject.':'. Custom tags replace the matching definition already in the prompt.'}`:'No Subject Book definitions enabled.';if(persist)persistSettingsSoon()}
-function updateH3PreviewVisibility(){let hidden=localStorage.getItem('h3_input_previews_hidden')==='true';$('h3')?.classList.toggle('h3PreviewsHidden',hidden);document.querySelectorAll('#h3 .h3PreviewArea').forEach(el=>{if(hidden)el.style.setProperty('display','none','important');else el.style.removeProperty('display')});let button=$('h3_preview_toggle');if(button){button.textContent=hidden?'Show previews':'Hide previews';button.setAttribute('aria-pressed',String(hidden));button.title=hidden?'Show all H3 input previews':'Hide all H3 input previews'}}
+function updateH3PreviewVisibility(){let hidden=localStorage.getItem('h3_input_previews_hidden')==='true';$('h3')?.classList.toggle('h3PreviewsHidden',hidden);document.querySelectorAll('#h3 .h3PreviewArea').forEach(el=>{if(hidden)el.style.setProperty('display','none','important');else el.style.removeProperty('display')});let button=$('h3_preview_toggle');if(button){button.textContent=hidden?'Show previews':'Hide previews';button.setAttribute('aria-pressed',String(hidden));button.dataset.tip=hidden?'Show all H3 input previews':'Hide all H3 input previews';button.title=button.dataset.tip}}
 function toggleH3InputPreviews(){let hidden=localStorage.getItem('h3_input_previews_hidden')!=='true';localStorage.setItem('h3_input_previews_hidden',String(hidden));updateH3PreviewVisibility()}
 async function loadH3SubjectLibrary(){H3_SUBJECTS=await api('/api/h3/subjects');let names=Object.keys(H3_SUBJECTS).sort((a,b)=>a.localeCompare(b));for(const select of document.querySelectorAll('#h3_subject_book_pick,[id^="h3_subject"][id$="_preset"]')){let current=select.value;select.innerHTML='<option value="">'+(select.id==='h3_subject_book_pick'?'Choose a saved subject...':'Custom definition')+'</option>';for(const name of names){let o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}if(names.includes(current))select.value=current}for(const item of h3SubjectAssignments())if(item.preset&&names.includes(item.preset))set(`h3_subject${item.picture}_preset`,item.preset)}
 function applyH3SubjectPreset(i,name=''){name=name||val(`h3_subject${i}_preset`)||val('h3_subject_book_pick');let item=H3_SUBJECTS[name];if(!item)return alert('Choose a subject preset first.');set(`h3_subject${i}_preset`,name);set(`h3_subject${i}_definition`,item.definition||'');setChk(`h3_subject${i}_enabled`,true);let savedImage=String(item.image_path||'').trim();if(savedImage&&!val(`h3_reference${i}_path`).trim()){set(`h3_reference${i}_path`,savedImage);previewUrlForPath(savedImage).then(url=>previewForInput(`h3_reference${i}_path`,url)).catch(e=>log('Subject preset preview failed: '+e.message))}syncH3SubjectDefinitions({persist:true});log(`Recalled Subject Book preset "${name}" on reference slot ${i}`)}
@@ -96,10 +179,88 @@ async function saveH3SubjectPreset(i){let definition=val(`h3_subject${i}_definit
 async function deleteH3SubjectPreset(){let name=val('h3_subject_book_pick');if(!name)return alert('Choose a subject preset first.');if(!confirm(`Delete subject preset "${name}"?`))return;H3_SUBJECTS=await api('/api/h3/subjects/'+encodeURIComponent(name),{method:'DELETE'});for(let i=1;i<=9;i++)if(val(`h3_subject${i}_preset`)===name)set(`h3_subject${i}_preset`,'');await loadH3SubjectLibrary();persistSettingsSoon();log('Deleted Subject Book preset: '+name)}
 function h3Loras(strict=false){let raw;try{raw=JSON.parse(val('h3_loras')||'[]')}catch(e){if(strict)throw new Error('H3 LoRAs JSON error: '+e.message);return []}if(!Array.isArray(raw)){if(strict)throw new Error('H3 LoRAs must be a JSON array.');return []}let out=[];for(const item of raw){if(!item||typeof item!=='object')continue;let name=String(item.name||'').trim(),strength=Number(item.strength??1);if(!name)continue;if(!Number.isFinite(strength)||strength<0||strength>2){if(strict)throw new Error(`LoRA strength for ${name} must be between 0 and 2.`);strength=Math.max(0,Math.min(2,Number.isFinite(strength)?strength:1))}out.push({name,strength,enabled:item.enabled!==false})}return out}
 function loraShortName(name){return String(name||'').split(/[\\/]/).pop().replace(/\.safetensors$/i,'')}
-function h3Settings(){return {context_windows:chk('h3_context_windows'),video_decoder:val('h3_video_decoder')||'sol_int8',task:val('h3_task')||'fl2v',first_frame_path:val('h3_first_frame_path'),last_frame_path:val('h3_last_frame_path'),reference_paths:h3ReferencePaths(),reference_video_paths:h3ReferenceVideoPaths(),reference_video_audio:h3ReferenceVideoAudio(),reference_video_settings:h3ReferenceVideoSettings(),reference_audio_paths:h3ReferenceAudioPaths(),reference_subjects:h3SubjectAssignments(),subject_generated_prefix:H3_SUBJECT_LAST_BLOCK,use_reference_audio_as_output:chk('h3_use_reference_audio'),prompt:val('h3_prompt'),duration:+val('h3_duration')||15,megapixels:+val('h3_megapixels')||0.2,steps:intFieldOrDefault('h3_steps',chk('h3_turbo_enabled')?6:20),seed:chk('h3_seed_random')||val('h3_seed').trim()===''?-1:Number(val('h3_seed')),seed_random:chk('h3_seed_random'),sampling_preset:val('h3_sampling_preset')||'custom',pdd_enabled:val('h3_sampling_preset')==='pdd8',sampler:val('h3_sampler')||'res_multistep',scheduler:val('h3_scheduler')||'simple',cache_enabled:chk('h3_cache_enabled'),cache_threshold:Number(val('h3_cache_threshold')||0.18),attention:val('h3_attention')||'auto',sparse_keep_percent:Number(val('h3_sparse_keep_percent')),sparse_tau:Number(val('h3_sparse_tau')),sparse_start_percent:Number(val('h3_sparse_start_percent')),sparse_end_percent:Number(val('h3_sparse_end_percent')),sparse_trained_weights:chk('h3_sparse_trained_weights'),aspect_ratio:h3AspectRatio(),filename_prefix:val('h3_filename_prefix')||'H3',delivery:val('h3_delivery')||'auto',fl2va_model:val('h3_fl2va_model').trim(),ref2va_model:val('h3_ref2va_model').trim(),text_encoder:val('h3_text_encoder').trim(),video_vae:val('h3_video_vae').trim(),audio_vae:val('h3_audio_vae').trim(),turbo_enabled:chk('h3_turbo_enabled'),turbo_lora:val('h3_turbo_lora').trim(),turbo_family:val('h3_turbo_family')||'auto',turbo_strength:Number(val('h3_turbo_strength')||1),loras:h3Loras(),advanced_json:val('h3_advanced')||'{}'}}
+function h3SigmaShifts(prefix){
+  const shifts={};
+  for(const field of ['shift_video','shift_audio']){
+    const value=val(prefix+'_'+field).trim();
+    shifts[field]=value===''?null:Number(value);
+  }
+  return shifts;
+}
+const H3_CONTEXT_FIELDS={context_length:124,context_overlap:39,context_fuse_method:'pyramid',context_freenoise:true,context_split_conds:false};
+const H3_DEFAULT_VIDEO_VAE='minimax_h3_video_vae_fp16.safetensors';
+const H3_SOL_VAE_CHOICES={
+  sol_int8:'Sol VAE INT8 (lower VRAM)',
+  sol_fp16:'Sol VAE FP16'
+};
+function h3NativeVideoVae(name){
+  return !!name&&!/minimax_h3_sol_vae/i.test(name)&&!Object.hasOwn(H3_SOL_VAE_CHOICES,name);
+}
+function h3VideoVaeSettings(choice, encoder){
+  const isSol=Object.hasOwn(H3_SOL_VAE_CHOICES,choice);
+  const native=isSol?encoder:choice;
+  return {
+    video_decoder:isSol?choice:'original',
+    video_vae:h3NativeVideoVae(native)?native:H3_DEFAULT_VIDEO_VAE
+  };
+}
+function fillH3VideoVaeChoices(select, names, selected){
+  if(!select)return;
+  const native=[...new Set([H3_DEFAULT_VIDEO_VAE,...names,selected].filter(h3NativeVideoVae))];
+  select.replaceChildren(
+    ...Object.entries(H3_SOL_VAE_CHOICES).map(([mode,label])=>new Option(label,mode)),
+    ...native.map(name=>new Option(name,name))
+  );
+  select.value=Object.hasOwn(H3_SOL_VAE_CHOICES,selected)||native.includes(selected)?selected:'sol_int8';
+}
+const H3_REFINEMENT_FIELDS=['pass1_split_enabled','pass1_split','second_pass_schedule','second_pass_sigma','refine_steps','refine_start_sigma','refine_sigmas','second_pass_scheduler','second_pass_steps','second_pass_denoise'];
+function h3RefinementSettings(prefix){
+  const basic=val(prefix+'_second_pass_schedule')==='basic';
+  return {
+    pass1_split_enabled:!basic&&chk(prefix+'_pass1_split_enabled'),
+    pass1_split:Number(val(prefix+'_pass1_split')),
+    second_pass_schedule:basic?'basic':'sigmas',
+    second_pass_sigma:Number(val(prefix+'_second_pass_sigma')),
+    refine_steps:Number(val(prefix+'_refine_steps')),
+    refine_start_sigma:Number(val(prefix+'_refine_start_sigma')),
+    refine_sigmas:val(prefix+'_refine_sigmas'),
+    second_pass_scheduler:val(prefix+'_second_pass_scheduler')||'linear_quadratic',
+    second_pass_steps:Number(val(prefix+'_second_pass_steps')),
+    second_pass_denoise:Number(val(prefix+'_second_pass_denoise'))
+  };
+}
+function syncH3RefinementControls(prefix, enabled){
+  const mode=val(prefix+'_second_pass_sigma');
+  const basic=val(prefix+'_second_pass_schedule')==='basic';
+  for(const field of H3_REFINEMENT_FIELDS){
+    const control=$(prefix+'_'+field);
+    if(!control)continue;
+    const visible=field==='second_pass_schedule'?true:
+      ['second_pass_scheduler','second_pass_steps','second_pass_denoise'].includes(field)?basic:
+      ['pass1_split_enabled','pass1_split','second_pass_sigma'].includes(field)?!basic:
+      field==='refine_sigmas'?!basic&&mode==='7':
+      ['refine_steps','refine_start_sigma'].includes(field)?!basic&&mode==='6':true;
+    control.closest('label')?.classList.toggle('hidden',!visible);
+    control.disabled=!enabled||!visible||(field==='pass1_split'&&!chk(prefix+'_pass1_split_enabled'));
+  }
+}
+function h3ContextSettings(prefix){
+  return Object.fromEntries(Object.entries(H3_CONTEXT_FIELDS).map(([key, fallback])=>{
+    const input=$(prefix+'_'+key);
+    return [key,!input?fallback:typeof fallback==='boolean'?input.checked:typeof fallback==='number'?Number(input.value):input.value];
+  }));
+}
+function applyH3ContextSettings(settings){
+  for(const [key,fallback] of Object.entries(H3_CONTEXT_FIELDS)){
+    const value=settings[key]??fallback;
+    if(typeof fallback==='boolean')setChk('h3_'+key,value);
+    else set('h3_'+key,value);
+  }
+}
+function h3Settings(){return {...h3ContextSettings('h3'),...h3SigmaShifts('h3'),context_windows:chk('h3_context_windows'),video_decoder:val('h3_video_decoder')||'sol_int8',task:val('h3_task')||'fl2v',first_frame_path:val('h3_first_frame_path'),last_frame_path:val('h3_last_frame_path'),reference_paths:h3ReferencePaths(),reference_video_paths:h3ReferenceVideoPaths(),reference_video_audio:h3ReferenceVideoAudio(),output_video_audio:h3OutputVideoAudio(),reference_video_settings:h3ReferenceVideoSettings(),reference_audio_paths:h3ReferenceAudioPaths(),reference_subjects:h3SubjectAssignments(),subject_generated_prefix:H3_SUBJECT_LAST_BLOCK,use_reference_audio_as_output:chk('h3_use_reference_audio'),prompt:val('h3_prompt'),duration:+val('h3_duration')||15,megapixels:+val('h3_megapixels')||0.2,steps:intFieldOrDefault('h3_steps',chk('h3_turbo_enabled')?6:20),seed:chk('h3_seed_random')||val('h3_seed').trim()===''?-1:Number(val('h3_seed')),seed_random:chk('h3_seed_random'),sampling_preset:val('h3_sampling_preset')||'custom',pdd_enabled:val('h3_sampling_preset')==='pdd8',sampler:val('h3_sampler')||'res_multistep',scheduler:val('h3_scheduler')||'simple',cache_enabled:chk('h3_cache_enabled'),cache_threshold:Number(val('h3_cache_threshold')||0.18),attention:val('h3_attention')||'auto',sparse_keep_percent:Number(val('h3_sparse_keep_percent')),sparse_tau:Number(val('h3_sparse_tau')),sparse_start_percent:Number(val('h3_sparse_start_percent')),sparse_end_percent:Number(val('h3_sparse_end_percent')),sparse_trained_weights:chk('h3_sparse_trained_weights'),aspect_ratio:h3AspectRatio(),filename_prefix:val('h3_filename_prefix')||'H3',delivery:val('h3_delivery')||'auto',fl2va_model:val('h3_fl2va_model').trim(),ref2va_model:val('h3_ref2va_model').trim(),text_encoder:val('h3_text_encoder').trim(),video_vae:val('h3_video_vae').trim(),audio_vae:val('h3_audio_vae').trim(),turbo_enabled:chk('h3_turbo_enabled'),turbo_lora:val('h3_turbo_lora').trim(),turbo_family:val('h3_turbo_family')||'auto',turbo_strength:Number(val('h3_turbo_strength')||1),loras:h3Loras(),...(typeof powerLoraOptions==='function'?powerLoraOptions('h3'):{}),refmods:(typeof refmodRows==='function'?refmodRows('h3'):[]),advanced_json:val('h3_advanced')||'{}'}}
 function applyH3ReferenceVideoSettings(items=[]){for(let i=1;i<=3;i++){let item=(Array.isArray(items)?items:[])[i-1]||{};set(`h3_reference_video${i}_force_rate`,item.force_rate??24);set(`h3_reference_video${i}_start_frame`,item.start_frame??item.skip_first_frames??0);set(`h3_reference_video${i}_select_every_nth`,item.select_every_nth??1)}updateH3ReferenceVideoFrameCaps()}
-function applyH3Settings(h3={},storage={}){setChk('h3_context_windows',h3.context_windows===true);set('h3_video_decoder',h3.video_decoder||'sol_int8');set('h3_endpoint_id',SETTINGS.h3_endpoint_id||'s1e3i9book2zhh');set('h3_task',h3.task||'fl2v');set('h3_first_frame_path',h3.first_frame_path||'');set('h3_last_frame_path',h3.last_frame_path||'');for(let i=1;i<=9;i++)set(`h3_reference${i}_path`,(h3.reference_paths||[])[i-1]||'');for(let i=1;i<=3;i++){set(`h3_reference_video${i}_path`,(h3.reference_video_paths||[])[i-1]||'');setChk(`h3_reference_video${i}_include_audio`,(h3.reference_video_audio||[])[i-1]!==false);set(`h3_reference_audio${i}_path`,(h3.reference_audio_paths||[])[i-1]||(i===1?(h3.audio_path||''):''))}applyH3ReferenceVideoSettings(h3.reference_video_settings||[]);applyH3SubjectAssignments(h3.reference_subjects||[]);setChk('h3_use_reference_audio',h3.use_reference_audio_as_output);set('h3_prompt',h3.prompt||'A cinematic shot with natural, stable motion.');set('h3_duration',h3.duration??15);set('h3_megapixels',h3.megapixels??0.2);set('h3_steps',h3.steps??6);set('h3_seed',h3.seed??123456789);let legacyTurbo=h3.turbo_enabled!==false,preset=h3.sampling_preset||(legacyTurbo?'stock_turbo':'custom');set('h3_sampling_preset',preset);set('h3_sampler',h3.sampler||(legacyTurbo?'h3_turbo':'res_multistep'));set('h3_scheduler',h3.scheduler||(legacyTurbo?'simple':'beta'));setChk('h3_cache_enabled',h3.cache_enabled===true);set('h3_cache_threshold',h3.cache_threshold??0.18);set('h3_attention',/_sla_comfyui_/.test(h3.turbo_lora||'')&&h3.attention==='sla'?'native':h3.attention||'auto');for(const [key,def] of Object.entries({sparse_keep_percent:10,sparse_tau:1.3,sparse_start_percent:0.2,sparse_end_percent:1}))set('h3_'+key,h3[key]??def);setChk('h3_sparse_trained_weights',h3.sparse_trained_weights===true);setH3AspectRatio(h3.aspect_ratio||'16:9 (Widescreen)');set('h3_filename_prefix',h3.filename_prefix||'H3');set('h3_delivery',h3.delivery==='s3_url'?'volume_path':(h3.delivery||'auto'));set('h3_fl2va_model',h3.fl2va_model||'minimax_h3_fl2va_pruned_int8_convrot.safetensors');set('h3_ref2va_model',h3.ref2va_model||'minimax_h3_ref2va_pruned_int8_convrot.safetensors');set('h3_text_encoder',h3.text_encoder||'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors');set('h3_video_vae',h3.video_vae||'minimax_h3_video_vae_fp16.safetensors');set('h3_audio_vae',h3.audio_vae||'minimax_h3_audio_vae_fp32.safetensors');setChk('h3_turbo_enabled',legacyTurbo);set('h3_turbo_lora',currentH3TurboLora(h3.turbo_lora)||'minimax_h3_turbo_v4_step600_ema.safetensors');set('h3_turbo_family',h3.turbo_family||'auto');set('h3_turbo_strength',h3.turbo_strength??1);set('h3_loras',JSON.stringify(Array.isArray(h3.loras)?h3.loras:[],null,2));set('h3_advanced',h3.advanced_json||'{}');set('h3_network_volume_id',storage.network_volume_id||'vgc3ky6r6y');set('h3_s3_endpoint_url',storage.s3_endpoint_url||'');set('h3_s3_access_key_id',storage.s3_access_key_id||'');set('h3_s3_secret_access_key',storage.s3_secret_access_key||'');set('h3_s3_bucket',storage.s3_bucket||storage.network_volume_id||'vgc3ky6r6y');set('h3_s3_region',storage.s3_region||'eu-ro-1');set('h3_s3_prefix',storage.s3_prefix||'minimax-h3');set('h3_runpod_volume_root',storage.runpod_volume_root||'/runpod-volume');H3_SUBJECT_LAST_BLOCK=h3.subject_generated_prefix||'';syncH3SubjectDefinitions();updateH3ReferenceVideoFrameCaps();updateH3TaskUI();updateH3TurboUI(false);renderH3LoraActive()}
-function gatherSettings(){let s=gatherBaseSettings();return {...s,h3_endpoint_id:val('h3_endpoint_id')||'s1e3i9book2zhh',h3:h3Settings(),h3_storage:{network_volume_id:val('h3_network_volume_id')||'vgc3ky6r6y',s3_endpoint_url:val('h3_s3_endpoint_url'),s3_access_key_id:val('h3_s3_access_key_id'),s3_secret_access_key:val('h3_s3_secret_access_key'),s3_bucket:val('h3_s3_bucket')||val('h3_network_volume_id')||'vgc3ky6r6y',s3_region:val('h3_s3_region')||'eu-ro-1',s3_prefix:val('h3_s3_prefix')||'minimax-h3',runpod_volume_root:val('h3_runpod_volume_root')||'/runpod-volume'},model_download:{hf_token:val('model_hf_token'),civitai_token:val('model_civitai_token')}}}
+function applyH3Settings(h3={},storage={}){applyH3ContextSettings(h3);for(const field of ['shift_video','shift_audio'])set('h3_'+field,h3[field]??'');setChk('h3_context_windows',h3.context_windows===true);set('h3_video_decoder',h3.video_decoder||'sol_int8');set('h3_endpoint_id',SETTINGS.h3_endpoint_id||'s1e3i9book2zhh');set('h3_task',h3.task||'fl2v');set('h3_first_frame_path',h3.first_frame_path||'');set('h3_last_frame_path',h3.last_frame_path||'');for(let i=1;i<=9;i++)set(`h3_reference${i}_path`,(h3.reference_paths||[])[i-1]||'');for(let i=1;i<=3;i++){set(`h3_reference_video${i}_path`,(h3.reference_video_paths||[])[i-1]||'');setChk(`h3_reference_video${i}_include_audio`,(h3.reference_video_audio||[])[i-1]!==false);set(`h3_reference_audio${i}_path`,(h3.reference_audio_paths||[])[i-1]||(i===1?(h3.audio_path||''):''))}updateH3ReferenceLabels();set('h3_output_video_audio',h3VideoSlots()[Number(h3.output_video_audio)-1]||'');applyH3ReferenceVideoSettings(h3.reference_video_settings||[]);applyH3SubjectAssignments(h3.reference_subjects||[]);setChk('h3_use_reference_audio',h3.use_reference_audio_as_output);set('h3_prompt',h3.prompt||'A cinematic shot with natural, stable motion.');set('h3_duration',h3.duration??15);set('h3_megapixels',h3.megapixels??0.2);set('h3_steps',h3.steps??6);set('h3_seed',h3.seed??123456789);let legacyTurbo=h3.turbo_enabled!==false,preset=h3.sampling_preset||(legacyTurbo?'stock_turbo':'custom');set('h3_sampling_preset',preset);set('h3_sampler',h3.sampler||(legacyTurbo?'h3_turbo':'res_multistep'));set('h3_scheduler',h3.scheduler||(legacyTurbo?'simple':'beta'));setChk('h3_cache_enabled',h3.cache_enabled===true);set('h3_cache_threshold',h3.cache_threshold??0.18);set('h3_attention',/_sla_comfyui_/.test(h3.turbo_lora||'')&&h3.attention==='sla'?'native':h3.attention||'auto');for(const [key,def] of Object.entries({sparse_keep_percent:10,sparse_tau:1.3,sparse_start_percent:0.2,sparse_end_percent:1}))set('h3_'+key,h3[key]??def);setChk('h3_sparse_trained_weights',h3.sparse_trained_weights===true);setH3AspectRatio(h3.aspect_ratio||'16:9 (Widescreen)');set('h3_filename_prefix',h3.filename_prefix||'H3');set('h3_delivery',h3.delivery==='s3_url'?'volume_path':(h3.delivery||'auto'));set('h3_fl2va_model',h3.fl2va_model||'minimax_h3_fl2va_pruned_int8_convrot.safetensors');set('h3_ref2va_model',h3.ref2va_model||'minimax_h3_ref2va_pruned_int8_convrot.safetensors');set('h3_text_encoder',h3.text_encoder||'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors');set('h3_video_vae',h3.video_vae||'minimax_h3_video_vae_fp16.safetensors');set('h3_audio_vae',h3.audio_vae||'minimax_h3_audio_vae_fp32.safetensors');setChk('h3_turbo_enabled',legacyTurbo);set('h3_turbo_lora',currentH3TurboLora(h3.turbo_lora)||'minimax_h3_turbo_v4_step600_ema.safetensors');set('h3_turbo_family',h3.turbo_family||'auto');set('h3_turbo_strength',h3.turbo_strength??1);set('h3_loras',JSON.stringify(Array.isArray(h3.loras)?h3.loras:[],null,2));set('h3_refmods',JSON.stringify(Array.isArray(h3.refmods)?h3.refmods:[]));if(typeof refmodPaintRows==='function')refmodPaintRows('h3');if(typeof setPowerLoras==='function')setPowerLoras('h3',h3.power_loras||[],h3.power_lora_balance?'balanced':'manual',h3.power_lora_quantized||'auto',h3.power_lora_adaln||'auto');set('h3_advanced',h3.advanced_json||'{}');set('h3_network_volume_id',storage.network_volume_id||'vgc3ky6r6y');set('h3_s3_endpoint_url',storage.s3_endpoint_url||'');set('h3_s3_access_key_id',storage.s3_access_key_id||'');set('h3_s3_secret_access_key',storage.s3_secret_access_key||'');set('h3_s3_bucket',storage.s3_bucket||storage.network_volume_id||'vgc3ky6r6y');set('h3_s3_region',storage.s3_region||'eu-ro-1');set('h3_s3_prefix',storage.s3_prefix||'minimax-h3');set('h3_runpod_volume_root',storage.runpod_volume_root||'/runpod-volume');H3_SUBJECT_LAST_BLOCK=h3.subject_generated_prefix||'';syncH3SubjectDefinitions();updateH3ReferenceVideoFrameCaps();updateH3TaskUI();updateH3TurboUI(false);renderH3LoraActive()}
+function gatherSettings(){let s=gatherBaseSettings();return {...s,...gatherLocalComfySettings(),h3_endpoint_id:val('h3_endpoint_id')||'s1e3i9book2zhh',h3:h3Settings(),h3_storage:{network_volume_id:val('h3_network_volume_id')||'vgc3ky6r6y',s3_endpoint_url:val('h3_s3_endpoint_url'),s3_access_key_id:val('h3_s3_access_key_id'),s3_secret_access_key:val('h3_s3_secret_access_key'),s3_bucket:val('h3_s3_bucket')||val('h3_network_volume_id')||'vgc3ky6r6y',s3_region:val('h3_s3_region')||'eu-ro-1',s3_prefix:val('h3_s3_prefix')||'minimax-h3',runpod_volume_root:val('h3_runpod_volume_root')||'/runpod-volume'},model_download:{hf_token:val('model_hf_token'),civitai_token:val('model_civitai_token')}}}
 function updateH3TaskUI(){let r2v=val('h3_task')==='r2v';$('h3_fl2v_inputs')?.classList.toggle('hidden',val('h3_task')!=='fl2v');$('h3_r2v_inputs')?.classList.toggle('hidden',!r2v)}
 function selectH3ModelMatch(id,needle,fallback=''){let select=$(id);if(!select)return;let option=[...select.options].find(o=>o.value.toLowerCase().includes(String(needle).toLowerCase()));if(option)select.value=option.value;else if(fallback)set(id,fallback)}
 function applyH3SamplingPreset(name){if(name==='standard20'){setChk('h3_turbo_enabled',false);set('h3_sampler','res_multistep');set('h3_scheduler','simple');set('h3_steps',20);setChk('h3_cache_enabled',false)}else if(name==='lightx4'||name==='lightx8'){let ref=val('h3_task')==='r2v',steps=name==='lightx4'?4:8,stem=ref?(steps===4?'ref2v_turbo_4step_v0.1':'ref2v_turbo_8step_v1.0_768p'):(steps===4?'fl2v_turbo_4step_v1.2_768p':'fl2v_turbo_8step_v1.0_768p'),nameLora='minimax_h3_'+stem+'_comfyui_bf16.safetensors',match=Array.from($('h3_turbo_lora').options,o=>o.value).find(v=>v===nameLora||v.endsWith('/'+nameLora));if(!match){alert('Refresh the H3 model library and install '+nameLora+' before applying this preset.');set('h3_sampling_preset','custom');return}setChk('h3_turbo_enabled',true);set('h3_turbo_family','lightx2v');set('h3_turbo_lora',match);set('h3_turbo_strength',1);set('h3_sampler','euler');set('h3_scheduler','simple');set('h3_steps',steps);set('h3_megapixels',ref&&steps===4?0.52:0.98);setChk('h3_cache_enabled',false);set('h3_attention','native')}else if(name==='pdd8'){set('h3_acceleration_recipe','pdd8');$('h3_acceleration_recipe')?.dispatchEvent(new Event('change',{bubbles:true}));return}else if(name==='stock_turbo'){selectH3ModelMatch(val('h3_task')==='r2v'?'h3_ref2va_model':'h3_fl2va_model',val('h3_task')==='r2v'?'minimax_h3_ref2va_pruned':'minimax_h3_fl2va_pruned',val('h3_task')==='r2v'?'minimax_h3_ref2va_pruned_int8_convrot.safetensors':'minimax_h3_fl2va_pruned_int8_convrot.safetensors');setChk('h3_turbo_enabled',true);set('h3_turbo_family','larry');set('h3_turbo_lora','minimax_h3_turbo_v4_step600_ema.safetensors');set('h3_sampler','h3_turbo');set('h3_scheduler','simple');set('h3_steps',6);setChk('h3_cache_enabled',false);set('h3_attention','auto')}else if(name==='10eros_multires'||name==='10eros_er_sde'){if(!/10eros/i.test(val(val('h3_task')==='r2v'?'h3_ref2va_model':'h3_fl2va_model'))){log('Select the exact 10Eros model version first; no checkpoint was substituted.');updateH3QualityNotice();return}setChk('h3_turbo_enabled',false);set('h3_sampler',name==='10eros_er_sde'?'er_sde':'res_multistep');set('h3_scheduler','simple');set('h3_steps',6);setChk('h3_cache_enabled',false);set('h3_attention','auto')}updateH3TurboUI(false);persistSettingsSoon()}
@@ -123,7 +284,7 @@ function updateH3LoraTransfer(phase,percent=null){if(!H3_LORA_TRANSFER)return;H3
 function endH3LoraTransfer(){clearInterval(H3_LORA_TRANSFER_TIMER);H3_LORA_TRANSFER_TIMER=null;H3_LORA_TRANSFER=null;H3_LORA_XHR=null;let progress=$('h3_lora_progress');if(progress){progress.classList.add('hidden');progress.value=0}for(const id of ['h3_lora_upload_button','h3_lora_import_button'])if($(id))$(id).disabled=false}
 function uploadH3LoraForm(form){return new Promise((resolve,reject)=>{let xhr=new XMLHttpRequest();H3_LORA_XHR=xhr;xhr.open('POST','/api/h3/loras/upload');xhr.upload.onprogress=e=>{if(e.lengthComputable)updateH3LoraTransfer('Transferring LoRA into the app',Math.min(99,(e.loaded/e.total)*100))};xhr.upload.onload=()=>updateH3LoraTransfer('Local transfer complete; copying LoRA to the H3 volume',null);xhr.onerror=()=>{let e=new Error('Local LoRA transfer failed');e.status=xhr.status||0;reject(e)};xhr.onload=()=>{let body=xhr.responseText||'';if(xhr.status>=200&&xhr.status<300){try{resolve(JSON.parse(body))}catch{reject(new Error('LoRA upload returned invalid JSON'))}}else{let e=new Error(formatApiError(body)||`LoRA upload failed with HTTP ${xhr.status}`);e.status=xhr.status;reject(e)}};xhr.send(form)})}
 function setH3Loras(items,persist=true){set('h3_loras',JSON.stringify(Array.isArray(items)?items:[],null,2));renderH3LoraActive();if(persist)persistSettingsQuietly()}
-function renderH3LoraActive(){let el=$('h3_lora_active');if(!el)return;let items=h3Loras();if(!items.length)el.innerHTML='<span class="loraEmpty">No active H3 LoRAs</span>';else el.innerHTML=items.map((item,i)=>`<div class="h3LoraActiveRow"><label class="loraToggle"><input type="checkbox" role="switch" ${item.enabled!==false?'checked':''} onchange="toggleH3Lora(${i},this.checked)"> On</label><span title="${escapeHtml(item.name)}"><strong>${escapeHtml(loraShortName(item.name))}</strong><small>${escapeHtml(item.name)}</small></span><label>Strength<input type="number" min="0" max="2" step="0.05" value="${escapeHtml(item.strength)}" onchange="updateH3LoraStrength(${i},this.value)"></label><button type="button" onclick="removeH3LoraFromWorkflow(${i})">Remove</button></div>`).join('');updateH3QualityNotice()}
+function renderH3LoraActive(){let el=$('h3_lora_active');if(!el)return;let items=h3Loras();if(!items.length)el.innerHTML='<span class="loraEmpty">No active H3 LoRAs</span>';else el.innerHTML=items.map((item,i)=>`<div class="h3LoraActiveRow"><label class="loraToggle"><input type="checkbox" role="switch" ${item.enabled!==false?'checked':''} onchange="toggleH3Lora(${i},this.checked)"> On</label><span title="${escapeHtml(item.name)}"><strong>${escapeHtml(loraShortName(item.name))}</strong><small>${escapeHtml(item.name)}</small></span><label>Strength<input type="number" min="0" max="2" step="0.05" value="${escapeHtml(item.strength)}" onchange="updateH3LoraStrength(${i},this.value)"></label><button type="button" onclick="moveLoraToPower('h3',${i})">Move to Power</button><button type="button" onclick="removeH3LoraFromWorkflow(${i})">Remove</button></div>`).join('');updateH3QualityNotice()}
 function toggleH3Lora(index,enabled){let items=h3Loras();if(items[index]){items[index].enabled=enabled;setH3Loras(items)}}
 function updateH3LoraStrength(index,value){let items=h3Loras(),strength=Number(value);if(!Number.isFinite(strength)||strength<0||strength>2)return alert('H3 LoRA strength must be between 0 and 2.');if(!items[index])return;items[index].strength=strength;setH3Loras(items)}
 function removeH3LoraFromWorkflow(index){let items=h3Loras(),removed=items[index];items.splice(index,1);setH3Loras(items);if(removed)log(`Removed H3 LoRA from workflow: ${removed.name}`)}
@@ -131,13 +292,83 @@ function renderH3LoraLibrary(selected=''){let sel=$('h3_lora_library_select');if
 async function loadH3LoraLibrary(quiet=false){if(!H3_LORA_TRANSFER)setH3LoraStatus('Loading H3 LoRA library...');try{let r=await api('/api/h3/loras');H3_LORA_LIBRARY=Array.isArray(r.items)?r.items:[];renderH3LoraLibrary();if(!H3_LORA_TRANSFER)setH3LoraStatus(`${H3_LORA_LIBRARY.length} LoRA${H3_LORA_LIBRARY.length===1?'':'s'} available in /runpod-volume/${r.prefix}`);if(!quiet)log(`Loaded ${H3_LORA_LIBRARY.length} H3 LoRA files`)}catch(e){H3_LORA_LIBRARY=[];renderH3LoraLibrary();if(!H3_LORA_TRANSFER)setH3LoraStatus('LoRA library unavailable: '+e.message);if(!quiet){log('H3 LoRA library error: '+e.message);alert('H3 LoRA library error: '+e.message)}}}
 function currentH3TurboLora(name){return String(name||'').replace(/minimax_h3_fl2v_turbo_4step_(?:v0\.1_768p_sla|v1\.[01]_768p)_comfyui_bf16\.safetensors$/, 'minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors').replace(/minimax_h3_fl2v_turbo_8step_v1\.0_comfyui_bf16\.safetensors$/, 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors')}
 function fillH3ModelSelect(id,names=[]){let select=$(id);if(!select)return;let current=id.endsWith('turbo_lora')?currentH3TurboLora(select.value):select.value;if(id.endsWith('turbo_lora'))names=(names||[]).map(currentH3TurboLora);let unique=[...new Set((names||[]).filter(Boolean))].sort((a,b)=>a.localeCompare(b));select.replaceChildren();if(current&&!unique.includes(current))unique.unshift(current);for(const name of unique){let option=document.createElement('option');option.value=name;option.textContent=name+(name===current&&!names.includes(name)?' (saved; not listed)':'');select.appendChild(option)}if(current)select.value=current}
-async function loadH3ModelLibrary(quiet=false){let status=$('h3_model_status');if(status)status.textContent='Loading models from the H3 volume...';try{let r=await api('/api/h3/models'),c=r.categories||{},allDiffusion=c.diffusion_models||[],fl2va=[...new Set([...(c.fl2va||[]),...allDiffusion])],ref2va=[...new Set([...(c.ref2va||[]),...allDiffusion])];fillH3ModelSelect('h3_fl2va_model',fl2va);fillH3ModelSelect('h3_ref2va_model',ref2va);fillH3ModelSelect('h3_text_encoder',c.text_encoders);fillH3ModelSelect('h3_video_vae',c.video_vaes||c.vaes);fillH3ModelSelect('h3_audio_vae',c.audio_vaes||c.vaes);fillH3ModelSelect('h3_turbo_lora',c.turbo_loras);samimateRefreshModelOptions();let total=allDiffusion.length+(c.text_encoders||[]).length+(c.vaes||[]).length;if(status)status.textContent=`${total} model files loaded from ${r.bucket}; ${(c.turbo_loras||[]).length} Turbo LoRA option(s).`;if(!quiet)log('Refreshed H3 model dropdowns from the network volume')}catch(e){if(status)status.textContent='Model library unavailable: '+e.message;if(!quiet){log('H3 model library error: '+e.message);alert('H3 model library error: '+e.message)}}}
+async function loadH3ModelLibrary(quiet=false){let status=$('h3_model_status');if(status)status.textContent='Loading models from the H3 volume...';try{let r=await api('/api/h3/models'),c=r.categories||{},allDiffusion=c.diffusion_models||[],fl2va=[...new Set([...(c.fl2va||[]),...allDiffusion])],ref2va=[...new Set([...(c.ref2va||[]),...allDiffusion])];fillH3ModelSelect('h3_fl2va_model',fl2va);fillH3ModelSelect('h3_ref2va_model',ref2va);fillH3ModelSelect('h3_text_encoder',c.text_encoders);fillH3ModelSelect('h3_video_vae',c.video_vaes||c.vaes);fillH3ModelSelect('h3_audio_vae',c.audio_vaes||c.vaes);window.refreshH3VideoVaeChoice?.();fillH3ModelSelect('h3_turbo_lora',c.turbo_loras);samimateRefreshModelOptions();let total=allDiffusion.length+(c.text_encoders||[]).length+(c.vaes||[]).length;if(status)status.textContent=`${total} model files loaded from ${r.bucket}; ${(c.turbo_loras||[]).length} Turbo LoRA option(s).`;if(!quiet)log('Refreshed H3 model dropdowns from the network volume')}catch(e){if(status)status.textContent='Model library unavailable: '+e.message;if(!quiet){log('H3 model library error: '+e.message);alert('H3 model library error: '+e.message)}}}
 function modelDownloadByteText(bytes){let n=Number(bytes||0);if(n>=1024**3)return`${(n/1024**3).toFixed(2)} GB`;if(n>=1024**2)return`${(n/1024**2).toFixed(1)} MB`;if(n>=1024)return`${(n/1024).toFixed(1)} KB`;return`${n} B`}
 function renderModelManagerFiles(result){let el=$('model_manager_files'),items=result.items||[];if($('model_manager_destination'))$('model_manager_destination').textContent=`${result.bucket}: /runpod-volume/${result.destination} — ${items.length} file${items.length===1?'':'s'}`;if(!el)return;if(!items.length){el.innerHTML='<span class="loraEmpty">No model files in this destination.</span>';return}el.innerHTML=items.map(item=>`<div class="modelManagerFile"><span title="${escapeHtml(item.volume_path)}"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.key)}</small></span><span>${escapeHtml(item.size_mb)} MB</span></div>`).join('')}
 async function refreshModelManagerFiles(quiet=true){let el=$('model_manager_files');if(el)el.innerHTML='<span class="loraEmpty">Loading H3 volume inventory...</span>';try{let category=val('model_download_category')||'diffusion_models',r=await api('/api/h3/model-manager/files?category='+encodeURIComponent(category));renderModelManagerFiles(r);if(!quiet)log(`Loaded ${r.items.length} ${category} file(s) from the H3 volume`)}catch(e){if(el)el.innerHTML=`<span class="loraEmpty">${escapeHtml(e.message)}</span>`;if(!quiet)log('H3 model inventory error: '+e.message)}}
-function renderModelDownloadJob(job){let status=$('model_download_status'),progress=$('model_download_progress'),details=$('model_download_details'),button=$('model_download_button'),pct=Number(job.percent),terminal=['COMPLETED','FAILED','EXISTS'].includes(job.status);if(status)status.textContent=job.phase||job.status;if(progress){progress.classList.remove('hidden');if(Number.isFinite(pct)){progress.value=pct}else progress.removeAttribute('value')}let transferred=modelDownloadByteText(job.downloaded_bytes),total=job.total_bytes?` / ${modelDownloadByteText(job.total_bytes)}`:'';if(details)details.textContent=[`Status: ${job.status}`,job.filename?`File: ${job.filename}`:'',job.key?`Key: ${job.key}`:'',job.downloaded_bytes?`Transferred: ${transferred}${total}`:'',job.volume_path?`Volume: ${job.volume_path}`:'',job.error?`Error: ${job.error}`:''].filter(Boolean).join('\n');if(button)button.disabled=!terminal&&job.status!=='FAILED';return terminal}
-async function pollModelDownload(jobId){clearInterval(MODEL_DOWNLOAD_TIMER);let finished=false,poll=async()=>{try{let job=await api('/api/h3/model-manager/import/'+encodeURIComponent(jobId)),done=renderModelDownloadJob(job);if(done){finished=true;clearInterval(MODEL_DOWNLOAD_TIMER);MODEL_DOWNLOAD_TIMER=null;$('model_download_button').disabled=false;if(job.status==='COMPLETED'){log(`H3 model import completed: ${job.volume_path}`);await refreshModelManagerFiles(true);await loadH3ModelLibrary(true);if((val('model_download_category')||'')==='loras')await loadH3LoraLibrary(true)}else log(`H3 model import ${job.status.toLowerCase()}: ${job.error||job.phase}`)}}catch(e){finished=true;clearInterval(MODEL_DOWNLOAD_TIMER);MODEL_DOWNLOAD_TIMER=null;$('model_download_button').disabled=false;if($('model_download_status'))$('model_download_status').textContent='Status error: '+e.message}};await poll();if(!finished)MODEL_DOWNLOAD_TIMER=setInterval(poll,1200)}
-async function startModelDownload(){let url=val('model_download_url').trim(),name=val('model_download_name').trim(),category=val('model_download_category')||'diffusion_models',overwrite=chk('model_download_overwrite');if(!url)return alert('Enter a Hugging Face, Civitai, or direct HTTPS model URL.');if(overwrite&&!confirm('Replace an existing file with the same destination name?'))return;let button=$('model_download_button');try{button.disabled=true;if($('model_download_status'))$('model_download_status').textContent='Saving provider settings...';await saveSettings();let result=await api('/api/h3/model-manager/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,name,category,overwrite})});if($('model_download_status'))$('model_download_status').textContent='Download queued';log(`Queued H3 ${category} download: ${url}`);await pollModelDownload(result.job_id)}catch(e){button.disabled=false;if($('model_download_status'))$('model_download_status').textContent='Download could not start';log('H3 model download error: '+e.message);alert('H3 model download error: '+e.message)}}
+let activeModelDownloadId='';
+let modelDownloadStarting=false;
+function renderModelDownloadJob(job){
+  const status=$('model_download_status'), progress=$('model_download_progress');
+  const terminal=['COMPLETED','FAILED','EXISTS','CANCELLED','INTERRUPTED'].includes(job.status);
+  status.textContent=job.cancel_requested&&!terminal?'Cancelling download…':job.phase||job.status;
+  progress.classList.remove('hidden');
+  if(Number.isFinite(job.percent))progress.value=job.percent;
+  else progress.removeAttribute('value');
+  const transferred=modelDownloadByteText(job.downloaded_bytes||0);
+  const total=job.total_bytes?' / '+modelDownloadByteText(job.total_bytes):'';
+  $('model_download_details').textContent=[
+    'Status: '+job.status, job.filename&&'File: '+job.filename,
+    job.key&&'Key: '+job.key, job.total_bytes&&'Transferred: '+transferred+total,
+    job.volume_path&&'Volume: '+job.volume_path, job.error&&'Error: '+job.error
+  ].filter(Boolean).join('\n');
+  $('model_download_button').disabled=!terminal;
+  $('model_download_cancel').disabled=terminal||job.cancel_requested||job.status==='COMMITTING';
+  return terminal;
+}
+
+async function restoreModelDownload(){
+  try{
+    const {items}=await api('/api/h3/model-manager/import');
+    if(items.length&&!activeModelDownloadId&&!modelDownloadStarting)void pollModelDownload(items[0].id);
+  }catch(e){
+    log('Model import status unavailable: '+e.message);
+  }
+}
+
+async function pollModelDownload(jobId){
+  clearTimeout(MODEL_DOWNLOAD_TIMER);
+  activeModelDownloadId=jobId;
+  $('model_download_button').disabled=true;
+  try{
+    const job=await api('/api/h3/model-manager/import/'+encodeURIComponent(jobId));
+    if(activeModelDownloadId!==jobId)return;
+    if(!renderModelDownloadJob(job)){
+      MODEL_DOWNLOAD_TIMER=setTimeout(()=>pollModelDownload(jobId),1200);
+      return;
+    }
+    activeModelDownloadId='';
+    if(job.status==='COMPLETED'){
+      log('H3 model import completed: '+job.volume_path);
+      await refreshModelManagerFiles(true);
+      await loadH3ModelLibrary(true);
+      if(job.category==='loras')await loadH3LoraLibrary(true);
+    }
+  }catch(e){
+    if(activeModelDownloadId!==jobId)return;
+    $('model_download_status').textContent='Status error: '+e.message;
+    if(e.status===404){
+      activeModelDownloadId='';
+      $('model_download_button').disabled=false;
+      $('model_download_cancel').disabled=true;
+    }else{
+      MODEL_DOWNLOAD_TIMER=setTimeout(()=>pollModelDownload(jobId),3000);
+    }
+  }
+}
+
+async function cancelModelDownload(){
+  const jobId=activeModelDownloadId;
+  if(!jobId)return;
+  $('model_download_cancel').disabled=true;
+  try{
+    await api('/api/h3/model-manager/import/'+encodeURIComponent(jobId)+'/cancel',{method:'POST'});
+  }catch(e){
+    log('Model import cancellation failed: '+e.message);
+  }
+}
+
+async function startModelDownload(){let url=val('model_download_url').trim(),name=val('model_download_name').trim(),category=val('model_download_category')||'diffusion_models',overwrite=chk('model_download_overwrite');if(!url)return alert('Enter a Hugging Face, Civitai, or direct HTTPS model URL.');if(overwrite&&!confirm('Replace an existing file with the same destination name?'))return;let button=$('model_download_button');try{modelDownloadStarting=true;button.disabled=true;if($('model_download_status'))$('model_download_status').textContent='Saving provider settings...';await saveSettings();let result=await api('/api/h3/model-manager/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,name,category,overwrite})});if($('model_download_status'))$('model_download_status').textContent='Download queued';log(`Queued H3 ${category} download: ${url}`);await pollModelDownload(result.job_id)}catch(e){button.disabled=false;if($('model_download_status'))$('model_download_status').textContent='Download could not start';log('H3 model download error: '+e.message);alert('H3 model download error: '+e.message)}finally{modelDownloadStarting=false}}
 function addH3LoraToWorkflow(name=''){name=String(name||val('h3_lora_library_select')).trim();if(!name)return alert('Choose an H3 LoRA first.');let strength=Number(val('h3_lora_strength')||1);if(!Number.isFinite(strength)||strength<0||strength>2)return alert('H3 LoRA strength must be between 0 and 2.');let items=h3Loras(),existing=items.find(item=>item.name===name);if(existing){existing.strength=strength;existing.enabled=true}else items.push({name,strength,enabled:true});setH3Loras(items);log(`${existing?'Updated':'Added'} H3 LoRA: ${name} at ${strength}`)}
 async function uploadH3Lora(overwrite=false){let input=$('h3_lora_file'),file=input?.files?.[0];if(!file)return alert('Choose a local .safetensors file first.');if(!file.name.toLowerCase().endsWith('.safetensors'))return alert('H3 LoRAs must be .safetensors files.');let retryOverwrite=false;try{beginH3LoraTransfer(`Preparing ${file.name}`);await saveSettings();let form=new FormData();form.append('file',file,file.name);form.append('overwrite',String(overwrite));let r=await uploadH3LoraForm(form);updateH3LoraTransfer('Refreshing the H3 LoRA library',100);await loadH3LoraLibrary(true);renderH3LoraLibrary(r.item.name);addH3LoraToWorkflow(r.item.name);endH3LoraTransfer();setH3LoraStatus(`${r.overwritten?'Replaced':'Uploaded'} ${r.item.name} (${r.item.size_mb} MB). It is active in this workflow.`);input.value='';log(`H3 LoRA ${r.overwritten?'replaced':'uploaded'} and activated: ${r.item.volume_path}`)}catch(e){if(e.status===409&&!overwrite&&confirm(`${e.message}. Replace the existing file?`))retryOverwrite=true;else{endH3LoraTransfer();setH3LoraStatus('Local LoRA upload failed: '+e.message);log('H3 LoRA upload error: '+e.message);alert('H3 LoRA upload error: '+e.message)}}finally{if(H3_LORA_TRANSFER)endH3LoraTransfer()}if(retryOverwrite)return uploadH3Lora(true)}
 async function importH3Lora(overwrite=false){let url=val('h3_lora_remote_url').trim(),name=val('h3_lora_remote_name').trim();if(!url)return alert('Enter a remote LoRA download URL first.');if(name&&!name.toLowerCase().endsWith('.safetensors'))return alert('The remote LoRA filename must end with .safetensors.');let retryOverwrite=false;try{beginH3LoraTransfer('Downloading remote LoRA and copying it to the H3 volume');await saveSettings();let r=await api('/api/h3/loras/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,name,overwrite})});updateH3LoraTransfer('Refreshing the H3 LoRA library',100);await loadH3LoraLibrary(true);renderH3LoraLibrary(r.item.name);addH3LoraToWorkflow(r.item.name);endH3LoraTransfer();setH3LoraStatus(`${r.overwritten?'Replaced':'Imported'} ${r.item.name} (${r.item.size_mb} MB). It is active in this workflow.`);set('h3_lora_remote_url','');set('h3_lora_remote_name','');log(`H3 remote LoRA ${r.overwritten?'replaced':'imported'} and activated: ${r.item.volume_path}`)}catch(e){if(e.status===409&&!overwrite&&confirm(`${e.message}. Replace the existing file?`))retryOverwrite=true;else{endH3LoraTransfer();setH3LoraStatus('Remote LoRA import failed: '+e.message);log('H3 remote LoRA error: '+e.message);alert('H3 remote LoRA error: '+e.message)}}finally{if(H3_LORA_TRANSFER)endH3LoraTransfer()}if(retryOverwrite)return importH3Lora(true)}
@@ -158,7 +389,7 @@ function acceptForKind(kind){return kind==='image'?'image/*':kind==='video'?'vid
 async function uploadFileToTarget(file,target,kind){if(!file)return;if(target==='wan_mask_path')setWanMaskPretrimmed(false);let fd=new FormData();fd.append('file',file);fd.append('kind',kind||'media');let up=await api('/api/upload',{method:'POST',body:fd});$(target).value=up.path;log('Uploaded local copy: '+up.path);previewForInput(target,up.url);if(/^h3_reference\d+_path$/.test(target))syncH3SubjectDefinitions();if(/^h3_reference_(?:video|audio)\d+_path$/.test(target))updateH3ReferenceLabels();await persistSettingsQuietly()}
 function openNativePicker(target,kind){let input=document.createElement('input');input.type='file';input.accept=acceptForKind(kind);input.onchange=()=>uploadFileToTarget(input.files?.[0],target,kind);input.click()}
 function persistSettingsSoon(){clearTimeout(window.__settingsPersistTimer);window.__settingsPersistTimer=setTimeout(()=>persistSettingsQuietly(),220)}
-function setupDrops(){document.querySelectorAll('.drop').forEach(d=>{let input=$(d.dataset.target);if(!d.querySelector('.dropClear')){let clear=document.createElement('button');clear.type='button';clear.className='dropClear secondaryButton';clear.textContent='X';clear.title='Clear this input and remove it from saved payloads';clear.dataset.tip='Clear this input and remove it from saved payloads';clear.onclick=e=>{e.preventDefault();clearPathInput(d.dataset.target)};d.appendChild(clear)}if(!d.querySelector('.dropEdit')){let edit=document.createElement('button');edit.type='button';edit.className='dropEdit secondaryButton';edit.textContent='Edit';edit.title='Open this image in the Image Editor';edit.dataset.tip='Open this image in the Image Editor';edit.onclick=e=>{e.preventDefault();imageEditorLoadFromInput(d.dataset.target)};d.appendChild(edit)}if(!d.querySelector('.dropBrowse')){let btn=document.createElement('button');btn.type='button';btn.className='dropBrowse secondaryButton';btn.textContent='Browse';btn.dataset.tip='Choose a local file';btn.onclick=e=>{e.preventDefault();openNativePicker(d.dataset.target,d.dataset.kind||'media')};d.appendChild(btn)}if(input&&!input.dataset.recentBound){input.dataset.recentBound='1';input.addEventListener('focus',()=>showPathRecent(input));input.addEventListener('click',()=>showPathRecent(input));input.addEventListener('input',()=>{if(input.id==='wan_mask_path')setWanMaskPretrimmed(false);showPathRecent(input);if(!input.value.trim())clearPathInput(input.id,{persist:false,announce:false});markPayloadStateDirty(input.id);persistSettingsSoon()});input.addEventListener('change',async()=>{if(input.id==='wan_mask_path')setWanMaskPretrimmed(false);let p=input.value.trim();if(p){try{previewForInput(input.id,await previewUrlForPath(p))}catch(e){log('Preview failed for '+input.id+': '+e.message)}}else clearPathInput(input.id,{persist:false,announce:false});markPayloadStateDirty(input.id);await persistSettingsQuietly()})}d.ondragover=e=>{e.preventDefault();d.classList.add('drag')};d.ondragleave=()=>d.classList.remove('drag');d.ondrop=async e=>{e.preventDefault();d.classList.remove('drag');await uploadFileToTarget(e.dataTransfer.files[0],d.dataset.target,d.dataset.kind||'media')}});document.addEventListener('click',e=>{if(!e.target.closest?.('.pathRecentMenu')&&!e.target.closest?.('.pathRecentTrigger')&&!e.target.closest?.('.drop input'))hidePathRecent()})}
+function setupDrops(){document.querySelectorAll('.drop').forEach(d=>{let input=$(d.dataset.target);if(!d.querySelector('.dropClear')){let clear=document.createElement('button');clear.type='button';clear.className='dropClear secondaryButton';clear.textContent='X';clear.title='Clear this input and remove it from saved payloads';clear.dataset.tip='Clear this input and remove it from saved payloads';clear.onclick=e=>{e.preventDefault();clearPathInput(d.dataset.target)};d.appendChild(clear)}if(!d.querySelector('.dropEdit')){let edit=document.createElement('button');edit.type='button';edit.className='dropEdit secondaryButton';edit.textContent='Edit';edit.title='Open this image in the Image Editor';edit.dataset.tip='Open this image in the Image Editor';edit.onclick=e=>{e.preventDefault();imageEditorLoadFromInput(d.dataset.target)};d.appendChild(edit)}if(!d.querySelector('.dropBrowse')){let btn=document.createElement('button');btn.type='button';btn.className='dropBrowse secondaryButton';btn.textContent='Browse';btn.dataset.tip='Choose a local file';btn.onclick=e=>{e.preventDefault();openNativePicker(d.dataset.target,d.dataset.kind||'media')};d.appendChild(btn)}if(input&&!input.dataset.recentBound){input.dataset.recentBound='1';input.addEventListener('focus',()=>showPathRecent(input));input.addEventListener('click',()=>showPathRecent(input));input.addEventListener('input',()=>{if(input.id==='wan_mask_path')setWanMaskPretrimmed(false);showPathRecent(input);if(!input.value.trim())clearPathInput(input.id,{persist:false,announce:false});markPayloadStateDirty(input.id);persistSettingsSoon()});input.addEventListener('change',async()=>{if(input.id==='wan_mask_path')setWanMaskPretrimmed(false);let p=input.value.trim();if(p){try{previewForInput(input.id,await previewUrlForPath(p))}catch(e){log('Preview failed for '+input.id+': '+e.message)}}else clearPathInput(input.id,{persist:false,announce:false});markPayloadStateDirty(input.id);await persistSettingsQuietly()})}bindMediaDrop(d,file=>uploadFileToTarget(file,d.dataset.target,d.dataset.kind||'media'))});document.addEventListener('click',e=>{if(!e.target.closest?.('.pathRecentMenu')&&!e.target.closest?.('.pathRecentTrigger')&&!e.target.closest?.('.drop input'))hidePathRecent()})}
 function tabForPathInput(id){if(String(id).startsWith('inf_'))return'inf';if(String(id).startsWith('wan_'))return'wan';if(String(id).startsWith('h3_'))return'h3';if(String(id).startsWith('samimate_'))return'samimate';if(String(id).startsWith('sam_'))return'sam';return''}
 function markPayloadStateDirty(id){let tab=tabForPathInput(id),el=tab&&$(tab+'_validation'),ta=tab&&$(tab+'_payload_preview');if(el)el.innerHTML='<div class="validationItem warn">Inputs changed. Validate again before submitting.</div>';if(ta)ta.value=''}
 function clearPathInput(id,{persist=true,announce=true}={}){let el=$(id);if(!el)return;el.value='';hidePathRecent();clearPreviewForInput(id);if(id==='wan_mask_path'){setWanMaskPretrimmed(false);clearWanAlignedMaskPreview()}if(id==='wan_video_path')clearWanAlignedMaskPreview();if(id==='sam_source_path'&&typeof SAM!=='undefined')SAM.result={};markPayloadStateDirty(id);if(persist)persistSettingsQuietly();if(announce)log('Cleared '+id)}
@@ -436,10 +667,10 @@ async function runH3(){
     if(p.task==='r2v'&&!(p.reference_paths.length+p.reference_video_paths.length+p.reference_audio_paths.length))return alert('H3 R2VA needs at least one image, video, or audio reference.');
     try{p.loras=h3Loras(true)}catch(e){return alert(e.message)}
     if(status)status.textContent='Preparing MiniMax H3 assets...';
-    await submitRun('/api/run/h3',p,'h3');
-    if(status)status.textContent='Job submitted';
+    const result=await submitRun('/api/run/h3',p,'h3');
+    if(status)status.textContent=result.batch?'Added to batch draft · Start in Run monitor':'Job submitted';
   }catch(e){log('MiniMax H3 ERROR: '+e.message);alert('MiniMax H3 error: '+e.message);if(status)status.textContent='Error'}
-  finally{if(btn){btn.disabled=false;btn.textContent='Run MiniMax H3'}}
+  finally{if(btn){btn.disabled=false;btn.textContent=chk('h3_batch_mode')?'Add to batch':'Run MiniMax H3'}}
 }
 async function previewAlignedWanMask(){
   try{
@@ -583,15 +814,22 @@ function updateSamimateBackendUI(){
   if($('samimate_run_button'))$('samimate_run_button').textContent='Run SAMimate → H3';
 }
 function samimateH3Duration(){let d=videoDuration('samimate')||0,start=timeVal('samimate_video_start',0),end=val('samimate_video_end')?timeVal('samimate_video_end',d):d;let span=end-start,cap=samimateWanFrameCap();return cap>0?Math.min(span||cap/24,cap/24):span}
-function samimateH3Payload(){return {...h3Settings(),settings:payloadSettings(),generation_backend:'h3',pdd_enabled:false,source_workflow:'samimate',...samimateH3Options(),h3_endpoint_id:val('h3_endpoint_id'),task:'r2v',prompt_mode:val('samimate_prompt_mode'),prompt:val('samimate_prompt'),subject_prompt:val('samimate_subject_prompt'),duration:samimateH3Duration(),reference_paths:samimateReferencePaths(),image_path:val('samimate_image_path'),video_path:val('samimate_video_path'),reference_video_paths:[],reference_audio_paths:[],use_reference_audio_as_output:false,advanced_json:'{}',width:intFieldOrDefault('samimate_width',832),height:intFieldOrDefault('samimate_height',480),seed:val('samimate_seed').trim()===''?-1:Number(val('samimate_seed')),seed_random:val('samimate_seed').trim()===''||Number(val('samimate_seed'))<0,filename_prefix:(val('h3_filename_prefix')||'H3')+'_SAMimate'}}
+function samimateH3Payload(){return {...h3Settings(),settings:payloadSettings(),generation_backend:'h3',pdd_enabled:false,acceleration_recipe:'custom',source_workflow:'samimate',...samimateH3Options(),workflow_variant:'legacy',context_windows:false,latent_upscale:false,rtx_upscale:false,attention_profile:'custom',h3_endpoint_id:val('h3_endpoint_id'),task:'r2v',prompt_mode:val('samimate_prompt_mode'),prompt:val('samimate_prompt'),subject_prompt:val('samimate_subject_prompt'),duration:samimateH3Duration(),reference_paths:samimateReferencePaths(),image_path:val('samimate_image_path'),video_path:val('samimate_video_path'),reference_video_paths:[],reference_audio_paths:[],output_video_audio:null,use_reference_audio_as_output:false,advanced_json:'{}',width:intFieldOrDefault('samimate_width',832),height:intFieldOrDefault('samimate_height',480),seed:val('samimate_seed').trim()===''?-1:Number(val('samimate_seed')),seed_random:val('samimate_seed').trim()===''||Number(val('samimate_seed'))<0,filename_prefix:(val('h3_filename_prefix')||'H3')+'_SAMimate'}}
 async function runSamimate(){return sendSamimateH3()}
 async function submitRun(url,p,target='inf'){
+  if(['h3','promptbook'].includes(target))p={...p,batch_mode:chk('h3_batch_mode')};
   try{
     setOutputWaiting(target);
     let estimate=estimateSecFor(target,p),statusEl=targetStatusEl(target);
     if(statusEl)statusEl.textContent=`Submitting | ETA after start ~${fmtDurationSec(estimate)}`;
     log(`${targetLabel(target)}: submitting payload | estimated runtime ~${fmtDurationSec(estimate)}`);
     let r=await api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
+    if(r.batch){
+      if(statusEl)statusEl.textContent=`Batch draft · ${r.batch.requestTotal} queued · Start in Run monitor`;
+      log(`Added to batch draft ${r.batch.id}; no GPU work starts until Start batch.`);
+      window.refreshRunpodBatches?.();
+      return r;
+    }
     let job=r.job.id;
     log(`${targetLabel(target)} submitted: ${job} | polling every 4s | ETA ~${fmtDurationSec(estimate)}`);
     log('Payload keys: '+r.payload_keys.join(', '));
@@ -660,14 +898,97 @@ function mediaKindFromPath(p){let ext=String(p||'').split('.').pop().toLowerCase
 function clearOutputPreview(target){localStorage.removeItem(outputPreviewKey(target));let grid=$(target+'_output_grid'),empty=$(target+'_output_empty');if(grid)grid.innerHTML='';if(empty){empty.textContent='Waiting for completed output...';empty.classList.remove('hidden')}}
 function setOutputWaiting(target){let empty=$(target+'_output_empty');if(empty&&!loadOutputRuns(target).length){empty.textContent='Waiting for completed output...';empty.classList.remove('hidden')}}
 function setOutputIdle(target){let empty=$(target+'_output_empty');if(empty&&!loadOutputRuns(target).length){empty.textContent='Completed outputs will appear here.';empty.classList.remove('hidden')}}
-function normalizeOutputRuns(raw){if(!Array.isArray(raw))return[];if(!raw.length)return[];if(raw[0]&&Array.isArray(raw[0].items))return raw;return raw.length?[{id:'legacy_'+Date.now(),createdAt:Date.now(),title:'Previous Output',items:raw}]:[]}
+function normalizeOutputRuns(raw){if(!Array.isArray(raw))return[];if(!raw.length)return[];if(raw[0]&&Array.isArray(raw[0].items))return raw;return raw.length?[{id:'legacy',createdAt:Date.now(),title:'Previous Output',items:raw}]:[]}
 function outputRunLimit(target){return 24}
 function loadOutputRuns(target){try{let runs=normalizeOutputRuns(JSON.parse(localStorage.getItem(outputPreviewKey(target))||'[]')),limit=outputRunLimit(target);if(runs.length>limit){runs=runs.slice(0,limit);localStorage.setItem(outputPreviewKey(target),JSON.stringify(runs))}return runs}catch{return[]}}
 function saveOutputRuns(target,runs){try{localStorage.setItem(outputPreviewKey(target),JSON.stringify((runs||[]).slice(0,outputRunLimit(target))))}catch{}}
 function runTitle(target,n){return target==='inf'?`InfiniteTalk Run ${n}`:target==='wan'?`WanAnimate Run ${n}`:target==='h3'?`MiniMax H3 Run ${n}`:target==='promptbook'?`Prompt Book Run ${n}`:target==='samimate'?`SAMimate Run ${n}`:`Run ${n}`}
 function showOutputPreview(target,items,persist=true,meta={}){let runs=loadOutputRuns(target);if(persist){if(meta.job)runs=runs.filter(run=>run.job!==meta.job);runs.unshift({id:`${Date.now()}_${Math.random().toString(16).slice(2)}`,createdAt:Date.now(),job:meta.job||'',title:meta.title||runTitle(target,runs.length+1),note:meta.note||'',items:items||[]});runs=runs.slice(0,outputRunLimit(target));saveOutputRuns(target,runs)}else if(!runs.length&&items?.length){runs=normalizeOutputRuns(items).slice(0,outputRunLimit(target))}renderOutputRuns(target,runs)}
-function renderOutputRuns(target,runs=loadOutputRuns(target)){let grid=$(target+'_output_grid'),empty=$(target+'_output_empty');if(!grid)return;grid.innerHTML='';if(!runs.length){if(empty){empty.textContent='Completed outputs will appear here.';empty.classList.remove('hidden')}return}if(empty)empty.classList.add('hidden');runs.forEach((run,idx)=>{let frame=document.createElement('section');frame.className='outputRunFrame';let count=runs.length-idx,when=run.createdAt?new Date(run.createdAt).toLocaleString():'';let sub=[when,run.job?`job ${run.job}`:'',run.note||''].filter(Boolean).join(' • ');let items=run.items||[];frame.innerHTML=`<div class="outputRunHeader"><div><h4>${escapeHtml(run.title||runTitle(target,count))}</h4><small>${escapeHtml(sub)}</small></div><span>${items.length} item${items.length===1?'':'s'}</span></div><div class="outputRunItems"></div>`;let body=frame.querySelector('.outputRunItems');if(!items.length){let msg=document.createElement('div');msg.className='outputEmpty inline';msg.textContent='No previewable outputs were returned for this run.';body.appendChild(msg)}else{for(const it of items){body.appendChild(outputItemElement(it))}}grid.appendChild(frame)})}
-function outputItemElement(it){let card=document.createElement('div');card.className='outputItem';let url=cacheBustUrl(it.url||('/api/file?path='+encodeQS(it.path)));let media='';if(it.kind==='video')media=`<video controls muted preload="metadata" src="${url}"></video>`;else if(it.kind==='image')media=`<img src="${url}" alt="Output preview">`;else if(it.kind==='audio')media=`<audio controls preload="metadata" src="${url}"></audio>`;else media=`<div class="outputFile">File</div>`;let label=it.label?`<div class="outputLabel">${escapeHtml(it.label)}</div>`:'';card.innerHTML=`${label}${media}<input readonly value="${escapeHtml(it.path||'')}">`;return card}
+function renderOutputRuns(target,runs=loadOutputRuns(target)){
+  const grid=$(target+'_output_grid'),empty=$(target+'_output_empty');
+  if(!grid)return;
+  const previous=new Map(Array.from(grid.children,frame=>[frame.dataset.runId,frame]));
+  let cursor=grid.firstElementChild;
+  for(const [idx,run] of runs.entries()){
+    let frame=previous.get(run.id);
+    if(frame){
+      previous.delete(run.id);
+    }else{
+      frame=document.createElement('section');
+      frame.className='outputRunFrame';
+      frame.dataset.runId=run.id;
+      const when=run.createdAt?new Date(run.createdAt).toLocaleString():'';
+      const sub=[when,run.job?`job ${run.job}`:'',run.note||''].filter(Boolean).join(' • ');
+      const items=run.items||[];
+      frame.innerHTML=`<div class="outputRunHeader"><div><h4>${escapeHtml(run.title||runTitle(target,runs.length-idx))}</h4><small>${escapeHtml(sub)}</small></div><span>${items.length} item${items.length===1?'':'s'}</span></div><div class="outputRunItems"></div>`;
+      const body=frame.querySelector('.outputRunItems');
+      if(!items.length){
+        const message=document.createElement('div');
+        message.className='outputEmpty inline';
+        message.textContent='No previewable outputs were returned for this run.';
+        body.appendChild(message);
+      }
+      for(const item of items)body.appendChild(outputItemElement(item));
+    }
+    if(frame!==cursor)grid.insertBefore(frame,cursor);
+    cursor=frame.nextElementSibling;
+  }
+  for(const frame of previous.values()){
+    for(const video of frame.querySelectorAll('video'))outputVideoObserver?.unobserve(video);
+    frame.remove();
+  }
+  if(empty){
+    empty.classList.toggle('hidden',runs.length>0);
+    if(!runs.length)empty.textContent='Completed outputs will appear here.';
+  }
+}
+const outputVideoObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    if(!entry.isIntersecting)continue;
+    entry.target.src=entry.target.dataset.previewSrc;
+    outputVideoObserver.unobserve(entry.target);
+  }
+},{rootMargin:'150px 0px'}):null;
+function outputItemElement(it){
+  const card=document.createElement('div');
+  card.className='outputItem';
+  const url=it.url||('/api/file?path='+encodeQS(it.path));
+  let media='<div class="outputFile">File</div>';
+  if(it.kind==='video')media='<video controls muted preload="metadata" onerror="showVideoPreviewError(this)" onloadedmetadata="clearVideoPreviewError(this)"></video>';
+  else if(it.kind==='image')media=`<img src="${escapeHtml(url)}" loading="lazy" alt="Output preview">`;
+  else if(it.kind==='audio')media=`<audio controls preload="none" src="${escapeHtml(url)}"></audio>`;
+  const label=it.label?`<div class="outputLabel">${escapeHtml(it.label)}</div>`:'';
+  card.innerHTML=`${label}${media}<input readonly value="${escapeHtml(it.path||'')}">`;
+  const video=card.querySelector('video');
+  if(video){
+    video.dataset.previewSrc=url;
+    if(outputVideoObserver)outputVideoObserver.observe(video);
+    else video.src=url;
+  }
+  return card;
+}
+function clearVideoPreviewError(video){
+  if(video.nextElementSibling?.classList.contains('videoPreviewError'))video.nextElementSibling.remove();
+}
+function showVideoPreviewError(video){
+  if(!video.getAttribute('src')||!video.error)return;
+  clearVideoPreviewError(video);
+  const button=document.createElement('button');
+  button.className='videoPreviewError secondaryButton';
+  button.type='button';
+  button.textContent='Retry video preview';
+  button.title=video.error.code===4?'This video format may not be playable in your browser.':'The video preview could not load.';
+  button.onclick=()=>{
+    clearVideoPreviewError(video);
+    const source=new URL(video.getAttribute('src'),location.href);
+    if(source.origin===location.origin){
+      source.searchParams.set('retry',Date.now());
+      video.src=source.href;
+    }
+    video.load();
+  };
+  video.after(button);
+}
 function togglePointsEditor(){let body=$('points_editor_body'),btn=document.querySelector('[onclick="togglePointsEditor()"]');if(!body)return;let hidden=body.classList.toggle('hidden');if(btn)btn.textContent=hidden?'Show editor':'Hide editor'}
 function encodeQS(v){return encodeURIComponent(v||'')}
 function cacheBustUrl(url){if(!url)return '';return url+(url.includes('?')?'&':'?')+'t='+Date.now()}
@@ -718,12 +1039,17 @@ function browserSizeText(it){if(it.is_dir)return'';if(Number.isFinite(Number(it.
 function browserDateText(v){if(!v)return'';let s=String(v).replace('T',' ');return s.slice(0,16)}
 function browserCommentText(it){if(it.is_dir)return it.source==='s3'?'S3 folder':'Folder';let parts=[];if(it.source==='s3')parts.push('S3');parts.push((it.ext||it.kind||'file').replace('.',''));return parts.filter(Boolean).join(' / ')}
 function setBrowserSort(col){let cur=val('browser_sort_by')||'name',dir=val('browser_sort_dir')||'asc';set('browser_sort_by',col);set('browser_sort_dir',cur===col&&dir==='asc'?'desc':'asc');browse()}
-function sortBrowserFoldersByModified(){set('browser_sort_by','modified');set('browser_sort_dir','desc');browse()}
+function sortBrowserFoldersByModified(){set('browser_sort_by','modified');set('browser_sort_dir','desc');browse(undefined,false,true)}
 function browserSortMark(col){return (val('browser_sort_by')||'name')===col?((val('browser_sort_dir')||'asc')==='asc'?' ▲':' ▼'):''}
 function updateBrowserSourceUI(){let s=val('browser_source')||'local',lab=$('browse_path_label'),inp=$('browse_path');if(lab)lab.childNodes[0].nodeValue=s==='s3'?'S3 Prefix':'Folder';if(inp)inp.placeholder=s==='s3'?'Blank for bucket root, output/h3, or models/loras/H3':'Folder path';$('browser_storage_label')?.classList.toggle('hidden',s!=='s3')}
 let BROWSER_LIST_REQUEST=0;
+let BROWSER_PAGES=[],BROWSER_NEXT_TOKEN='',BROWSER_LIST_ABORT=null,BROWSER_FOLDER_DATES=false;
 let BROWSER_PREVIEW_REQUEST=0;
-async function browse(path){
+async function browse(path,append=false,folderDates=false){
+  if(!append)BROWSER_FOLDER_DATES=folderDates;
+  BROWSER_LIST_ABORT?.abort();
+  const controller=new AbortController();BROWSER_LIST_ABORT=controller;
+  if(!append){BROWSER_PAGES=[];BROWSER_NEXT_TOKEN='';}
   const requestId=++BROWSER_LIST_REQUEST;
   ++BROWSER_PREVIEW_REQUEST;
   if(path!==undefined)$('browse_path').value=path;
@@ -731,21 +1057,25 @@ async function browse(path){
   BROWSER_STORAGE=val('browser_storage')||SETTINGS.browser_s3_storage||'h3';
   updateBrowserSourceUI();
   const qs=new URLSearchParams({media_type:val('browser_type')||'All',search:val('browser_search')||'',recursive:chk('browser_recursive')?'true':'false',sort_by:val('browser_sort_by')||'name',sort_dir:val('browser_sort_dir')||'asc',_t:String(Date.now())});
+  if(BROWSER_FOLDER_DATES)qs.set('folder_dates','true');
+  if(append&&BROWSER_NEXT_TOKEN)qs.set('continuation_token',BROWSER_NEXT_TOKEN);
   let r;
   try{
     if(BROWSER_SOURCE==='s3'){
       qs.set('prefix',$('browse_path').value||'');
       qs.set('storage',BROWSER_STORAGE);
-      r=await api('/api/s3/browse?'+qs.toString());
+      r=await api('/api/s3/browse?'+qs.toString(),{signal:controller.signal});
     }else{
       qs.set('path',$('browse_path').value||'');
-      r=await api('/api/browse?'+qs.toString());
+      r=await api('/api/browse?'+qs.toString(),{signal:controller.signal});
     }
   }catch(e){
+    if(controller.signal.aborted||requestId!==BROWSER_LIST_REQUEST)return;
     if(BROWSER_SOURCE==='s3'){
       log('S3 browse retry: '+e.message);
       await new Promise(resolve=>setTimeout(resolve,700));
-      r=await api('/api/s3/browse?'+qs.toString());
+      if(controller.signal.aborted)return;
+      r=await api('/api/s3/browse?'+qs.toString(),{signal:controller.signal});
     }else{
       throw e;
     }
@@ -753,7 +1083,12 @@ async function browse(path){
   if(requestId!==BROWSER_LIST_REQUEST)return;
   CURRENT_BROWSER=r.path;
   $('browse_path').value=r.path;
-  clearBrowserSelection();
+  if(!append)clearBrowserSelection();
+  BROWSER_NEXT_TOKEN=r.next_token||'';
+  BROWSER_PAGES=append?BROWSER_PAGES.concat(r.items||[]):(r.items||[]);
+  const sortKey=({size:'size_mb',type:'kind'})[val('browser_sort_by')]||val('browser_sort_by')||'name',direction=val('browser_sort_dir')==='desc'?-1:1;
+  BROWSER_PAGES.sort((a,b)=>Number(b.is_dir)-Number(a.is_dir)||direction*(sortKey==='size_mb'?Number(a[sortKey]||0)-Number(b[sortKey]||0):String(a[sortKey]||'').localeCompare(String(b[sortKey]||''),undefined,{numeric:true})));
+  r.items=BROWSER_PAGES;
   BROWSER_VISIBLE_ITEMS=(r.items||[]).filter(it=>!it.is_dir).map(it=>({path:it.path,key:it.key||'',source:it.source||BROWSER_SOURCE,storage:it.storage||BROWSER_STORAGE,kind:it.kind||mediaKindFromPath(it.path),name:it.name||''}));
   let parentAction=BROWSER_SOURCE==='s3'?`browse(${jsString(r.parent||'')})`:`browse(${jsString(r.parent)})`;
   let html=`<div class="browserTable"><div class="browserHeader"><button onclick="setBrowserSort('name')" title="Sort by file or folder name">Name${browserSortMark('name')}</button><button onclick="setBrowserSort('size')" title="Sort by file size">Size${browserSortMark('size')}</button><button onclick="setBrowserSort('modified')" title="Sort by last modified time">Modified${browserSortMark('modified')}</button><button onclick="setBrowserSort('created')" title="Sort by creation time when available">Created${browserSortMark('created')}</button><button onclick="setBrowserSort('type')" title="Sort by media type or source">Comment${browserSortMark('type')}</button></div><div class="browserRow browserParentRow" onclick="${escapeHtml(parentAction)}" title="Open the parent ${BROWSER_SOURCE==='s3'?'prefix':'folder'}"><div class="browserNameCell"><span class="browserFileIcon">📁</span><span>..</span></div><div></div><div>Parent ${BROWSER_SOURCE==='s3'?'prefix':'folder'}</div><div></div><div></div></div>`;
@@ -765,19 +1100,65 @@ async function browse(path){
   html+='</div>';
   $('browser_list').innerHTML=html;
   applyTooltips($('browser_list'));
-  if(r.is_truncated)log('S3 listing truncated at 500 items. Use search or a deeper prefix.');
+  const more=document.createElement('button');more.type='button';more.textContent=BROWSER_NEXT_TOKEN?'Load next page (search and sorting apply to loaded pages)':'All pages loaded';more.disabled=!BROWSER_NEXT_TOKEN;more.onclick=async()=>{more.disabled=true;try{await browse(undefined,true)}catch(e){more.disabled=false;log('Browse failed: '+e.message)}};$('browser_list').appendChild(more);
+  updateBrowserSelectionClasses();
   if(r.folder_modified_truncated)log('Folder modified-date scan reached 5,000 objects; use a deeper prefix for an exact folder order.');
 }
 function browseHome(){if((val('browser_source')||'local')==='s3')browse('');else browse('')}function browseParent(){if((val('browser_source')||'local')==='s3'){let p=CURRENT_BROWSER.replace(/\/$/,'').split('/').slice(0,-1).join('/');browse(p?p+'/':'')}else browse(CURRENT_BROWSER.split(/[\\/]/).slice(0,-1).join('/'))}
 function clearBrowserSelection(){BROWSER_SELECTED='';BROWSER_SELECTED_ITEM=null;BROWSER_SELECTED_ITEMS={};BROWSER_LAST_INDEX=-1;updateBrowserSelectionClasses()}
 function selectedBrowserItems(){return Object.values(BROWSER_SELECTED_ITEMS)}
 function setBrowserSelectedItem(item,on=true){if(on)BROWSER_SELECTED_ITEMS[item.path]=item;else delete BROWSER_SELECTED_ITEMS[item.path]}
-function updateBrowserSelectionClasses(){document.querySelectorAll('.browserRow').forEach(x=>x.classList.remove('selected'));for(const item of selectedBrowserItems()){const row=$('browser_row_'+hashString(item.path));if(row)row.classList.add('selected')}}
+function updateBrowserSelectionClasses(){const deleteButton=$('browser_delete');if(deleteButton)deleteButton.disabled=!selectedBrowserItems().length;document.querySelectorAll('.browserRow').forEach(x=>x.classList.remove('selected'));for(const item of selectedBrowserItems()){const row=$('browser_row_'+hashString(item.path));if(row)row.classList.add('selected')}}
 function browserSelectionSummary(){let items=selectedBrowserItems();return items.length>1?`\n\n${items.length} files selected.`:''}
-async function selectBrowserFile(e,p,key='',source='local',storage=''){storage=storage||BROWSER_STORAGE;let idx=BROWSER_VISIBLE_ITEMS.findIndex(x=>x.path===p),clicked=idx>=0?BROWSER_VISIBLE_ITEMS[idx]:{path:p,key,source,storage,kind:mediaKindFromPath(p)};if(e?.shiftKey&&BROWSER_LAST_INDEX>=0&&idx>=0){let [a,b]=[BROWSER_LAST_INDEX,idx].sort((x,y)=>x-y);if(!e.ctrlKey&&!e.metaKey)BROWSER_SELECTED_ITEMS={};for(const item of BROWSER_VISIBLE_ITEMS.slice(a,b+1))setBrowserSelectedItem(item,true)}else if(e?.ctrlKey||e?.metaKey){setBrowserSelectedItem(clicked,!BROWSER_SELECTED_ITEMS[p]);if(BROWSER_LAST_INDEX<0&&idx>=0)BROWSER_LAST_INDEX=idx}else{BROWSER_SELECTED_ITEMS={};setBrowserSelectedItem(clicked,true)}if(idx>=0)BROWSER_LAST_INDEX=idx;BROWSER_SELECTED=p;BROWSER_SELECTED_ITEM=clicked;updateBrowserSelectionClasses();const requestId=++BROWSER_PREVIEW_REQUEST;if(e?.ctrlKey||e?.metaKey||e?.shiftKey)return;let d=source==='s3'?await api('/api/s3/details?key='+encodeQS(key)+'&storage='+encodeQS(storage)):await api('/api/media/details?path='+encodeQS(p));if(requestId!==BROWSER_PREVIEW_REQUEST)return;$('browser_preview_empty').classList.add('hidden');for(const id of ['browser_image_preview','browser_video_preview','browser_audio_preview']){let el=$(id);el.classList.add('hidden');el.removeAttribute('src');if(el.load)el.load()}let fileUrl=d.file_url?cacheBustUrl(d.file_url):'';if(source==='s3'&&fileUrl)log(`Streaming ${storage.toUpperCase()} S3 preview: `+d.key);if(d.kind==='image'){$('browser_image_preview').src=fileUrl;$('browser_image_preview').classList.remove('hidden')}else if(d.kind==='video'){$('browser_video_preview').src=fileUrl;$('browser_video_preview').classList.remove('hidden');$('browser_video_preview').load()}else if(d.kind==='audio'){$('browser_audio_preview').src=fileUrl;$('browser_audio_preview').classList.remove('hidden');$('browser_audio_preview').load()}else{$('browser_preview_empty').textContent=d.name;$('browser_preview_empty').classList.remove('hidden')}$('browser_details').textContent=Object.entries(d).filter(([k])=>!['file_url','thumb_url'].includes(k)).map(([k,v])=>`${k}: ${v}`).join('\n')+browserSelectionSummary();navigator.clipboard?.writeText(p).catch(()=>{})}
+async function selectBrowserFile(e,p,key='',source='local',storage=''){storage=storage||BROWSER_STORAGE;let idx=BROWSER_VISIBLE_ITEMS.findIndex(x=>x.path===p),clicked=idx>=0?BROWSER_VISIBLE_ITEMS[idx]:{path:p,key,source,storage,kind:mediaKindFromPath(p)};if(e?.shiftKey&&BROWSER_LAST_INDEX>=0&&idx>=0){let [a,b]=[BROWSER_LAST_INDEX,idx].sort((x,y)=>x-y);if(!e.ctrlKey&&!e.metaKey)BROWSER_SELECTED_ITEMS={};for(const item of BROWSER_VISIBLE_ITEMS.slice(a,b+1))setBrowserSelectedItem(item,true)}else if(e?.ctrlKey||e?.metaKey){setBrowserSelectedItem(clicked,!BROWSER_SELECTED_ITEMS[p]);if(BROWSER_LAST_INDEX<0&&idx>=0)BROWSER_LAST_INDEX=idx}else{BROWSER_SELECTED_ITEMS={};setBrowserSelectedItem(clicked,true)}if(idx>=0)BROWSER_LAST_INDEX=idx;BROWSER_SELECTED=p;BROWSER_SELECTED_ITEM=clicked;updateBrowserSelectionClasses();const requestId=++BROWSER_PREVIEW_REQUEST;if(e?.ctrlKey||e?.metaKey||e?.shiftKey)return;let d;try{d=source==='s3'?await api('/api/s3/details?key='+encodeQS(key)+'&storage='+encodeQS(storage)):await api('/api/media/details?path='+encodeQS(p));}catch(error){if(requestId===BROWSER_PREVIEW_REQUEST){$('browser_details').textContent='Could not load file details: '+error.message;log('Media Browser preview failed: '+error.message)}return}if(requestId!==BROWSER_PREVIEW_REQUEST)return;$('browser_preview_empty').classList.add('hidden');for(const id of ['browser_image_preview','browser_video_preview','browser_audio_preview']){let el=$(id);el.classList.add('hidden');el.removeAttribute('src');if(el.load)el.load()}$('browser_video_preview')?.nextElementSibling?.classList?.contains('videoPreviewError')&&$('browser_video_preview').nextElementSibling.remove();let fileUrl=d.file_url?cacheBustUrl(d.file_url):'';if(source==='s3'&&fileUrl)log(`Streaming ${storage.toUpperCase()} S3 preview: `+d.key);if(d.kind==='image'){$('browser_image_preview').src=fileUrl;$('browser_image_preview').classList.remove('hidden')}else if(d.kind==='video'){$('browser_video_preview').src=fileUrl;$('browser_video_preview').classList.remove('hidden');$('browser_video_preview').load()}else if(d.kind==='audio'){$('browser_audio_preview').src=fileUrl;$('browser_audio_preview').classList.remove('hidden');$('browser_audio_preview').load()}else{$('browser_preview_empty').textContent=d.name;$('browser_preview_empty').classList.remove('hidden')}$('browser_details').textContent=Object.entries(d).filter(([k])=>!['file_url','thumb_url'].includes(k)).map(([k,v])=>`${k}: ${v}`).join('\n')+browserSelectionSummary();navigator.clipboard?.writeText(p).catch(()=>{})}
 async function setBrowserTarget(id=BROWSER_TARGET){if(!BROWSER_SELECTED)return alert('Select a file first.');if(!id)return alert('Choose a target field first.');let previewUrl=BROWSER_SELECTED_ITEM?.source==='s3'?await previewUrlForPath(BROWSER_SELECTED):'/api/file?path='+encodeQS(BROWSER_SELECTED);if(id==='wan_mask_path')setWanMaskPretrimmed(false);set(id,BROWSER_SELECTED);previewForInput(id,previewUrl);await persistSettingsQuietly();log('Set '+id+' = '+BROWSER_SELECTED)}
 async function sendBrowserSelectionToH3(kind){let items=selectedBrowserItems();if(!items.length&&BROWSER_SELECTED_ITEM)items=[BROWSER_SELECTED_ITEM];items=items.filter(item=>(item.kind||mediaKindFromPath(item.path))===kind);if(!items.length)return alert(`Select at least one ${kind} file first.`);let max=kind==='image'?9:3,stem=kind==='image'?'h3_reference':`h3_reference_${kind}`,slots=[];for(let i=1;i<=max;i++)if(!val(`${stem}${i}_path`).trim())slots.push(i);if(!slots.length)return alert(`All H3 ${kind} reference slots are already filled.`);let added=0;for(const item of items.slice(0,slots.length)){let id=`${stem}${slots[added]}_path`;set(id,item.path);try{previewForInput(id,await previewUrlForPath(item.path))}catch(e){log(`H3 ${kind} preview failed: `+e.message)}added++}set('h3_task','r2v');syncH3SubjectDefinitions();updateH3ReferenceLabels();updateH3TaskUI();await persistSettingsQuietly();log(`Sent ${added} ${kind} reference${added===1?'':'s'} from Media Browser to MiniMax H3.`)}
 function browseForTarget(id,kind='media'){BROWSER_TARGET=id;let btn=$('browser_use_target');if(btn){btn.textContent='Use selected for '+id.replace(/_/g,' ');btn.classList.remove('hidden')}set('browser_type',browserKindForTarget(id,kind));showTab('browser');browse(val('browse_path')||SETTINGS.output_dir||'')}
+async function deleteBrowserSelection(){
+  const items=selectedBrowserItems().filter(item=>!item.is_dir);
+  if(!items.length)return;
+  const listing=BROWSER_LIST_REQUEST;
+  const summary=items.length===1?items[0].path:
+    items.length+' files:\n'+items.slice(0,5).map(item=>item.path).join('\n')+
+    (items.length>5?'\n… and '+(items.length-5)+' more':'');
+  if(!confirm('Permanently delete '+summary+'?'))return;
+  const button=$('browser_delete');
+  button.disabled=true;
+  const failures=[];
+  try{
+    for(const {source,path,key,storage} of items){
+      try{
+        await api('/api/browser/file',{
+          method:'DELETE',
+          headers:{'Content-Type':'application/json','X-Media-Console-Action':'delete-file'},
+          body:JSON.stringify({source,path,key,storage})
+        });
+      }catch(e){
+        failures.push(path+' — '+e.message);
+      }
+    }
+    log('Deleted '+(items.length-failures.length)+' file(s) from Media Browser.');
+    if(listing===BROWSER_LIST_REQUEST){
+      ++BROWSER_PREVIEW_REQUEST;
+      clearBrowserSelection();
+      $('browser_details').textContent='';
+      const empty=$('browser_preview_empty');
+      empty.textContent='Select an image, video, or audio file';
+      empty.classList.remove('hidden');
+      for(const id of ['browser_image_preview','browser_video_preview','browser_audio_preview']){
+        const media=$(id);
+        media.classList.add('hidden');
+        media.removeAttribute('src');
+        media.load?.();
+      }
+      await browse(undefined,false,BROWSER_FOLDER_DATES);
+    }
+    if(failures.length)alert('Could not delete:\n'+failures.join('\n'));
+  }finally{
+    button.disabled=!selectedBrowserItems().length;
+  }
+}
+
 async function downloadS3Selected(){let items=selectedBrowserItems().filter(x=>x.source==='s3'&&x.key);if(!items.length&&BROWSER_SELECTED_ITEM?.source==='s3')items=[BROWSER_SELECTED_ITEM];if(!items.length)return alert('Select one or more S3 objects first.');let storage=items[0].storage||BROWSER_STORAGE,r=await api('/api/s3/download-many',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keys:items.map(x=>x.key),storage})});log(`Downloaded ${r.files} ${storage.toUpperCase()} S3 object(s), ${r.mb} MB -> ${r.path}`);if(r.items?.length){let first=r.items[0];BROWSER_SELECTED=first.path;BROWSER_SELECTED_ITEM={path:first.path,key:'',source:'local'};BROWSER_SELECTED_ITEMS={[first.path]:BROWSER_SELECTED_ITEM};await selectBrowserFile(null,first.path,'','local')}alert(`Downloaded ${r.files} file(s) to ${r.path}`)}
 async function downloadS3CurrentPrefix(){if((val('browser_source')||'local')!=='s3')return alert('Switch Source to S3 Bucket first.');let prefix=CURRENT_BROWSER||val('browse_path')||'',storage=val('browser_storage')||BROWSER_STORAGE;if(!confirm(`Download every object from the ${storage.toUpperCase()} bucket under this prefix?\\n\\n${prefix||'(bucket root)'}`))return;let r=await api('/api/s3/download-prefix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix,storage})});log(`Downloaded ${storage.toUpperCase()} S3 prefix ${prefix||'(root)'}: ${r.files} files, ${r.mb} MB -> ${r.path}`);alert(`Downloaded ${r.files} files to ${r.path}`)}
 function addBrowserFileToPrompt(){if(!BROWSER_SELECTED)return alert('Select a file first.');const text=BROWSER_SELECTED.split(/[\\/]/).pop().replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ');const active=document.querySelector('.tab.active');const target=active?.id==='inf'?'inf_prompt':active?.id==='wan'?'wan_prompt':'wan_prompt';set(target,(val(target)+' '+text).trim());log('Added to prompt: '+text)}
@@ -831,7 +1212,7 @@ function renderValidation(tab,r){
 }
 async function validateCurrent(tab){try{let r=await api('/api/validate/'+tab,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(currentPayload(tab))});renderValidation(tab,r);if(tab==='samimate'&&$('workflow_status'))renderValidation('workflow',r);log(`${tab} validation: ${r.ok?'ok':'needs attention'}`);return r}catch(e){log('Validation error: '+e.message);alert('Validation error: '+e.message)}}
 async function previewPayload(tab){try{let r=await api('/api/payload/preview/'+tab,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(currentPayload(tab))});let ta=$(tab+'_payload_preview');if(ta){ta.value=JSON.stringify(r,null,2);ta.closest('details').open=true}renderValidation(tab,r.validation||{});log(`${tab} payload preview updated`)}catch(e){log('Payload preview error: '+e.message);alert('Payload preview error: '+e.message)}}
-async function loadPresets(){try{let r=await api('/api/presets');window.PRESETS=r.presets||{};for(const tab of ['inf','wan','h3','samimate']){let sel=$(tab+'_preset_select');if(!sel)continue;let cur=sel.value;let items=Object.keys(window.PRESETS[tab]||{}).sort();sel.innerHTML='<option value="">Preset</option>'+items.map(n=>`<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');sel.value=cur}}catch(e){log('Preset load error: '+e.message)}}
+async function loadPresets(){try{let r=await api('/api/presets');window.PRESETS=r.presets||{};for(const tab of ['inf','wan','h3','samimate','promptbook']){let sel=$(tab+'_preset_select');if(!sel)continue;let cur=sel.value;let items=Object.keys(window.PRESETS[tab]||{}).sort();sel.innerHTML='<option value="">Preset</option>'+items.map(n=>`<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');sel.value=cur}}catch(e){log('Preset load error: '+e.message)}}
 async function saveCurrentPreset(tab){let name=prompt('Preset name:');if(!name)return;await api('/api/presets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tab,name,settings:gatherSettings()[tabSettingsKey(tab)]})});await loadPresets();set(tab+'_preset_select',name);log('Saved preset: '+name)}
 async function applyPreset(tab){let name=val(tab+'_preset_select');if(!name)return alert('Choose a preset first.');let key=tabSettingsKey(tab),next={};next[key]=(window.PRESETS?.[tab]||{})[name]||{};SETTINGS={...SETTINGS,...next};if(tab==='h3')applyH3Settings(SETTINGS.h3||{},SETTINGS.h3_storage||{});else applySettings(false);await persistSettingsQuietly();RESTORED_TABS.delete(tab);await queueTabPreviewRestore(tab,true);log('Loaded preset: '+name)}
 async function deletePreset(tab){let name=val(tab+'_preset_select');if(!name)return alert('Choose a preset first.');await api('/api/presets/'+encodeQS(tab)+'/'+encodeQS(name),{method:'DELETE'});await loadPresets();log('Deleted preset: '+name)}
@@ -916,7 +1297,7 @@ repair_status:'Shows the result of the most recent media repair action.',
 endpoint_profile_select:'Saved endpoint/S3 routing profile to apply or delete.',
 log:'Live application log. Drag the top edge to resize, or hide it with the Hide button.'
 };
-function tooltipTextFor(el){if(el.title)return el.title;const id=el.id||'';const txt=(el.textContent||el.placeholder||id).trim();if(TOOLTIP_HELP[id])return TOOLTIP_HELP[id];const map={runpod_api_key:'RunPod API key used to submit jobs to your endpoints.',infinite_endpoint_id:'InfiniteTalk RunPod endpoint ID.',wan_endpoint_id:'WanAnimate RunPod endpoint ID.',timeout_seconds:'Maximum seconds to wait before RunPod kills the job.',delivery_mode:'Global media delivery. Auto matches the old desktop app. RunPod Volume Path is the old path-based delivery wording.',s3_endpoint_url:'RunPod S3-compatible endpoint URL.',s3_bucket:'RunPod network volume bucket name.',s3_prefix:'S3 folder prefix for uploaded input files.',runpod_volume_root:'Path mounted inside the endpoint container, usually /runpod-volume.',output_dir:'Local folder where completed outputs are downloaded. Cache cleanup does not delete this folder.',cache_dir:'Working cache folder for uploads, temp transcodes, and thumbnails.',sam_output_dir:'Folder where SAM frames, masks, overlays, cutouts, masked images, and masked videos are written.',cache_max_age_days:'App cache files older than this many days are deleted when cleanup runs.',cache_cleanup_enabled:'Run app cache cleanup on startup. Use Clean expired now for an immediate cleanup.',hf_cache_dir:'Optional Hugging Face model cache for local SAM3. This is not auto-deleted.',wan_delivery_override:'WanAnimate-only delivery override. Auto matches the old desktop app.',wan_mode:'WanAnimate workflow mode.',wan_pose:'Sends pose_estimation to WanAnimate. This affects the endpoint workflow, not local preprocessing.',wan_face:'Sends face_detection to WanAnimate. This affects the endpoint workflow when supported.',wan_mask_path:'Main subject replacement mask. For video person swaps, use SAM Mask Video here: white subject gets replaced, black background stays.',wan_mask_edit:'Sends mask_editing=true to WanAnimate. Enable when you want the workflow to edit only the supplied subject mask region.',wan_masked_video_path:'Optional visual/composited preview video. Usually not the correct replacement mask; use Mask Video in the mask field instead.',wan_network_volume:'Sends network_volume to WanAnimate so outputs can be written on the endpoint volume.',wan_control_points:'Enable manual point-control payload fields.',wan_points_store:'Raw points_store JSON sent to WanAnimate.',wan_coordinates:'Raw positive coordinate JSON sent to WanAnimate.',wan_neg_coordinates:'Raw negative coordinate JSON sent to WanAnimate.',inf_input_type:'Choose whether InfiniteTalk uses an image or video reference.',inf_person_count:'Single or multi-person talking workflow.',inf_max_frame:'Endpoint-level max frame option.',browser_type:'Filter file browser by media type.',browser_search:'Search within the current browser folder.',browser_recursive:'Include subfolders. This may be slower.',browser_favorites:'Saved favorite folders.',sam_source_path:'Image or video source for SAM Studio.',sam_backend:'Local SAM3 runs Meta SAM3. Shape Test is not SAM3.',sam3_python:'Python executable for the local SAM3 environment.',sam_hf_token:'Optional Hugging Face token for facebook/sam3 gated checkpoint access.',sam_prompt_mode:'Text prompt is usually enough for subject replacement; add points/box when SAM grabs too much or too little.',sam_text_prompt:'For person replacement, use a simple target like person, woman, man, face, or subject. Points/box can refine it.',sam_external_command:'Command template for a real SAM3 runner. The bundled template is only a shape demo.',sam_make_masked_video:'Recommended for subject replacement. Exports black/white Mask Video for Wan plus a separate visual preview video.',sam_video_frame_cap:'Maximum source frames to process for SAM video masks. Set 0 to process the full video length; use a smaller number for quick tests.'};if(map[id])return map[id];if(el.matches?.('button'))return txt?'Runs: '+txt:'';if(el.matches?.('input,textarea'))return txt?'Enter or review '+txt+'.':'';if(el.matches?.('select'))return txt?'Choose '+txt+'.':'';if(el.matches?.('label'))return txt?'Setting: '+txt:'';return txt||''}
+function tooltipTextFor(el){if(el.title||el.dataset.tip)return el.title||el.dataset.tip;const label=el.closest?.('label');if(label&&label!==el&&(label.title||label.dataset.tip))return label.title||label.dataset.tip;const id=el.id||'';const txt=(el.textContent||el.placeholder||id).trim();if(TOOLTIP_HELP[id])return TOOLTIP_HELP[id];const map={runpod_api_key:'RunPod API key used to submit jobs to your endpoints.',infinite_endpoint_id:'InfiniteTalk RunPod endpoint ID.',wan_endpoint_id:'WanAnimate RunPod endpoint ID.',timeout_seconds:'Maximum seconds to wait before RunPod kills the job.',delivery_mode:'Global media delivery. Auto matches the old desktop app. RunPod Volume Path is the old path-based delivery wording.',s3_endpoint_url:'RunPod S3-compatible endpoint URL.',s3_bucket:'RunPod network volume bucket name.',s3_prefix:'S3 folder prefix for uploaded input files.',runpod_volume_root:'Path mounted inside the endpoint container, usually /runpod-volume.',output_dir:'Local folder where completed outputs are downloaded. Cache cleanup does not delete this folder.',cache_dir:'Working cache folder for uploads, temp transcodes, and thumbnails.',sam_output_dir:'Folder where SAM frames, masks, overlays, cutouts, masked images, and masked videos are written.',cache_max_age_days:'App cache files older than this many days are deleted when cleanup runs.',cache_cleanup_enabled:'Run app cache cleanup on startup. Use Clean expired now for an immediate cleanup.',hf_cache_dir:'Optional Hugging Face model cache for local SAM3. This is not auto-deleted.',wan_delivery_override:'WanAnimate-only delivery override. Auto matches the old desktop app.',wan_mode:'WanAnimate workflow mode.',wan_pose:'Sends pose_estimation to WanAnimate. This affects the endpoint workflow, not local preprocessing.',wan_face:'Sends face_detection to WanAnimate. This affects the endpoint workflow when supported.',wan_mask_path:'Main subject replacement mask. For video person swaps, use SAM Mask Video here: white subject gets replaced, black background stays.',wan_mask_edit:'Sends mask_editing=true to WanAnimate. Enable when you want the workflow to edit only the supplied subject mask region.',wan_masked_video_path:'Optional visual/composited preview video. Usually not the correct replacement mask; use Mask Video in the mask field instead.',wan_network_volume:'Sends network_volume to WanAnimate so outputs can be written on the endpoint volume.',wan_control_points:'Enable manual point-control payload fields.',wan_points_store:'Raw points_store JSON sent to WanAnimate.',wan_coordinates:'Raw positive coordinate JSON sent to WanAnimate.',wan_neg_coordinates:'Raw negative coordinate JSON sent to WanAnimate.',inf_input_type:'Choose whether InfiniteTalk uses an image or video reference.',inf_person_count:'Single or multi-person talking workflow.',inf_max_frame:'Endpoint-level max frame option.',browser_type:'Filter file browser by media type.',browser_search:'Search within the current browser folder.',browser_recursive:'Include subfolders. This may be slower.',browser_favorites:'Saved favorite folders.',sam_source_path:'Image or video source for SAM Studio.',sam_backend:'Local SAM3 runs Meta SAM3. Shape Test is not SAM3.',sam3_python:'Python executable for the local SAM3 environment.',sam_hf_token:'Optional Hugging Face token for facebook/sam3 gated checkpoint access.',sam_prompt_mode:'Text prompt is usually enough for subject replacement; add points/box when SAM grabs too much or too little.',sam_text_prompt:'For person replacement, use a simple target like person, woman, man, face, or subject. Points/box can refine it.',sam_external_command:'Command template for a real SAM3 runner. The bundled template is only a shape demo.',sam_make_masked_video:'Recommended for subject replacement. Exports black/white Mask Video for Wan plus a separate visual preview video.',sam_video_frame_cap:'Maximum source frames to process for SAM video masks. Set 0 to process the full video length; use a smaller number for quick tests.'};if(map[id])return map[id];if(el.matches?.('button'))return txt?'Runs: '+txt:'';if(el.matches?.('input,textarea'))return txt?'Enter or review '+txt+'.':'';if(el.matches?.('select'))return txt?'Choose '+txt+'.':'';if(el.matches?.('label'))return txt?'Setting: '+txt:'';return txt||''}
 function applyTooltips(root=document){if(!$('tooltip_bubble')){const b=document.createElement('div');b.id='tooltip_bubble';b.className='tooltipBubble';document.body.appendChild(b)}const bubble=$('tooltip_bubble');root.querySelectorAll?.('button,input,select,textarea,label,.drop,.timeline,.audioWave,.browserRow,.outputItem,.validationList,canvas,video,audio,[title]').forEach(el=>{const msg=tooltipTextFor(el);if(!msg)return;el.dataset.tip=msg;el.removeAttribute('title');if(el.dataset.tipBound)return;el.dataset.tipBound='1';el.addEventListener('mouseenter',e=>{bubble.textContent=el.dataset.tip;bubble.classList.add('show');positionTip(e)});el.addEventListener('mousemove',positionTip);el.addEventListener('mouseleave',()=>bubble.classList.remove('show'));el.addEventListener('focus',e=>{bubble.textContent=el.dataset.tip;bubble.classList.add('show');positionTip(e)});el.addEventListener('blur',()=>bubble.classList.remove('show'))});function positionTip(e){let x=e.clientX||e.target?.getBoundingClientRect?.().left||20,y=e.clientY||e.target?.getBoundingClientRect?.().bottom||20;bubble.style.left=Math.min(x+14,window.innerWidth-380)+'px';bubble.style.top=Math.min(y+18,window.innerHeight-90)+'px'}}
 
 async function loadTtsVoices(){try{let r=await api('/api/tts/voices'),tts=SETTINGS.tts||{};for(const id of ['tts_voice','inf_tts_voice']){let s=$(id);if(!s)continue;let current=tts.voice||s.value||'';s.innerHTML='<option value="">Default voice</option>'+(r.voices||[]).map(v=>`<option value="${escapeHtml(v.name)}">${escapeHtml(v.name)}${v.culture?' - '+escapeHtml(v.culture):''}</option>`).join('');s.value=current}}catch(e){log('TTS voices error: '+e.message)}}
@@ -964,13 +1345,20 @@ function setupH3FrameInputs(){for(const id of ['h3_first_frame_path','h3_last_fr
 function selectH3TurboFamily(family){set('h3_turbo_family',family);set('h3_sampling_preset','custom');if(family==='larry'){fillH3ModelSelect('h3_turbo_lora',[...Array.from($('h3_turbo_lora').options,o=>o.value),'minimax_h3_turbo_v4_step600_ema.safetensors']);set('h3_turbo_lora','minimax_h3_turbo_v4_step600_ema.safetensors');set('h3_sampler','h3_turbo');set('h3_scheduler','simple')}else if(family==='lightx2v'){let ref=val('h3_task')==='r2v',current=currentH3TurboLora(val('h3_turbo_lora')),name=current.toLowerCase().includes(ref?'_ref2v_':'_fl2v_')&&current.toLowerCase().includes('_comfyui_')&&!current.toLowerCase().includes('_sla_')?current:ref?'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors':'minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors';fillH3ModelSelect('h3_turbo_lora',[...Array.from($('h3_turbo_lora').options,o=>o.value),name]);set('h3_turbo_lora',name);set('h3_sampler','euler');set('h3_scheduler','simple')}updateH3TurboUI(false);persistSettingsSoon()}
 
 // Independent SAMimate controls and reusable tracked masks.
-const SAMIMATE_H3_FIELDS=['ref2va_model','text_encoder','video_vae','audio_vae','steps','sampler','scheduler','turbo_enabled','turbo_family','turbo_lora','turbo_strength','cache_enabled','cache_threshold','attention','sparse_keep_percent','sparse_tau','sparse_start_percent','sparse_end_percent','sparse_trained_weights','delivery'];
+const SAMIMATE_H3_FIELDS=['ref2va_model','text_encoder','video_vae','video_decoder','audio_vae','steps','sampler','scheduler','shift_video','shift_audio','refine_enabled',...H3_REFINEMENT_FIELDS,'turbo_enabled','turbo_family','turbo_lora','turbo_strength','cache_enabled','cache_threshold','attention','sparse_keep_percent','sparse_tau','sparse_start_percent','sparse_end_percent','sparse_trained_weights','delivery'];
 let SAMIMATE_MASKS=null, SAMIMATE_MASKS_BUSY=false;
 function setupSamimateH3Controls(){
   const host=$('samimate_h3_controls');if(!host||host.children.length)return;
   for(const key of SAMIMATE_H3_FIELDS){
-    const source=$('h3_'+key),label=source?.closest('label');if(!label)continue;
+    const source=$(key==='refine_enabled'?'h3_latent_upscale':'h3_'+key),label=source?.closest('label');if(!label)continue;
     const copy=label.cloneNode(true);copy.classList.remove('hidden');for(const el of [copy,...copy.querySelectorAll('*')]){for(const a of [...el.attributes])if(a.name.startsWith('on'))el.removeAttribute(a.name);if(el.id)el.id='samimate_'+el.id;el.disabled=false}
+    if(key==='refine_enabled'){
+      const toggle=copy.querySelector('input');
+      toggle.id='samimate_h3_refine_enabled';
+      toggle.checked=false;
+      copy.title='Refine on the same canvas using the tracked subject mask.';
+      copy.replaceChildren(toggle, ' Refine on original canvas');
+    }
     host.appendChild(copy);
   }
   const saved=SETTINGS.samimate||{};
@@ -986,13 +1374,16 @@ function setupSamimateH3Controls(){
     if(family==='lightx2v'){set('samimate_h3_sampler','euler');if(!val('samimate_h3_turbo_lora').includes('_ref2v_'))samimateSetSelect('turbo_lora','minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors')}
   });
   $('samimate_h3_turbo_enabled').addEventListener('change',()=>{if(!chk('samimate_h3_turbo_enabled')&&val('samimate_h3_sampler')==='h3_turbo')set('samimate_h3_sampler','res_multistep')});
-  host.addEventListener('change',persistSettingsSoon);
+  host.addEventListener('change',()=>{
+    syncH3RefinementControls('samimate_h3',chk('samimate_h3_refine_enabled'));
+    persistSettingsSoon();
+  });
   for(const id of ['samimate_h3_loras','samimate_prompt_mode','samimate_prompt'])$(id).addEventListener('change',persistSettingsSoon);
   void samimateLoadMaskGallery();
 }
 function samimateSetSelect(key,value){const el=$('samimate_h3_'+key);if([...el.options].some(o=>o.value===value)){el.value=value;return}fillH3ModelSelect('samimate_h3_'+key,[...Array.from($('samimate_h3_'+key).options,o=>o.value),value]);set('samimate_h3_'+key,value)}
-function samimateSetH3Options(options){for(const key of SAMIMATE_H3_FIELDS){const el=$('samimate_h3_'+key);if(!el)continue;const value=options[key];if(value===undefined)continue;if(el.type==='checkbox')el.checked=!!value;else if(el.tagName==='SELECT')samimateSetSelect(key,String(value));else el.value=value}set('samimate_h3_loras',JSON.stringify(options.loras||[],null,2))}
-function samimateH3Options(){const result={};for(const key of SAMIMATE_H3_FIELDS){const el=$('samimate_h3_'+key);if(!el)continue;result[key]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value}try{result.loras=JSON.parse(val('samimate_h3_loras')||'[]')}catch{result.loras=val('samimate_h3_loras')}return result}
+function samimateSetH3Options(options){for(const key of SAMIMATE_H3_FIELDS){const el=$('samimate_h3_'+key);if(!el)continue;const value=key==='video_decoder'?(options[key]??(val('h3_video_decoder')||'sol_int8')):options[key];if(key.startsWith('shift_')){el.value=value??'';continue}if(value===undefined)continue;if(el.type==='checkbox')el.checked=!!value;else if(el.tagName==='SELECT')samimateSetSelect(key,String(value));else el.value=value}set('samimate_h3_loras',JSON.stringify(options.loras||[],null,2));set('samimate_h3_refmods',JSON.stringify(options.refmods||[],null,2));if(typeof refmodPaintRows==='function')refmodPaintRows('samimate_h3');syncH3RefinementControls('samimate_h3',chk('samimate_h3_refine_enabled'))}
+function samimateH3Options(){const result=h3SigmaShifts('samimate_h3');for(const key of SAMIMATE_H3_FIELDS){const el=$('samimate_h3_'+key);if(!el||key.startsWith('shift_'))continue;result[key]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value}try{result.loras=JSON.parse(val('samimate_h3_loras')||'[]')}catch{result.loras=val('samimate_h3_loras')}result.refmods=typeof refmodRows==='function'?refmodRows('samimate_h3'):[];return result}
 function samimateCopyH3Settings(){samimateSetH3Options(h3Settings());persistSettingsSoon()}
 function samimateRefreshModelOptions(){for(const key of ['ref2va_model','text_encoder','video_vae','audio_vae','turbo_lora'])fillH3ModelSelect('samimate_h3_'+key,Array.from($('h3_'+key).options,o=>o.value).filter(v=>!(key==='turbo_lora'&&v.toLowerCase().includes('_fl2v_'))&&!(key==='ref2va_model'&&/_fl2va?_/.test(v.toLowerCase()))))}
 async function samimateApplyResolution(){if(val('samimate_resolution')==='auto')await applySamimateSourceDefaults(val('samimate_video_path'));persistSettingsSoon()}
@@ -1003,7 +1394,7 @@ function samimatePreparedPayload(){const p=samimateH3Payload();if(SAMIMATE_MASKS
 async function samimateShowMasks(result){for(const [id,key] of [['samimate_mask_preview','mask_video_path'],['samimate_inverted_preview','inverted_mask_video_path']]){const path=result.masks[key];if(path){const v=$(id);v.src=await previewUrlForPath(path);v.load()}}$('samimate_mask_status').textContent=result.reused?'Reusing saved masks':'Masks ready'}
 async function samimatePrepareMasks(force=false){
   if(SAMIMATE_MASKS_BUSY)return null;SAMIMATE_MASKS_BUSY=true;$('samimate_prepare_button').disabled=true;
-  try{await saveSettings();$('samimate_mask_status').textContent='Checking source and preparing masks…';const request=samimateMaskRequest(),requestKey=JSON.stringify(request);const r=await api('/api/samimate/masks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...request,force})});SAMIMATE_MASKS={...r,requestKey};await samimateShowMasks(r);void samimateLoadMaskGallery();return SAMIMATE_MASKS}catch(e){$('samimate_mask_status').textContent='Mask preparation failed';alert(e.message);return null}finally{SAMIMATE_MASKS_BUSY=false;$('samimate_prepare_button').disabled=false}
+  try{await saveSettings();$('samimate_mask_status').textContent='Checking source and preparing masks…';const request=samimateMaskRequest(),requestKey=JSON.stringify(request);const r=await api('/api/samimate/masks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...request,force})});SAMIMATE_MASKS={...r,requestKey};await samimateShowMasks(r);void samimateLoadMaskGallery();return SAMIMATE_MASKS}catch(e){$('samimate_mask_status').textContent='Mask preparation failed: '+e.message;log('SAMimate mask preparation failed: '+e.message);alert(e.message);return null}finally{SAMIMATE_MASKS_BUSY=false;$('samimate_prepare_button').disabled=false}
 }
 async function samimateLoadMaskGallery(){try{const r=await api('/api/samimate/masks'),host=$('samimate_mask_gallery');if(!host)return;host.replaceChildren();for(const item of r.items){const card=document.createElement('div'),title=document.createElement('p');title.textContent=(item.source.split(/[\\/]/).pop()||'Mask')+' · '+item.created;card.appendChild(title);const video=document.createElement('video');video.controls=true;video.muted=true;video.preload='none';video.className='mediaPreview';video.src=await previewUrlForPath(item.masks.mask_video_path);card.appendChild(video);const button=document.createElement('button');button.textContent=item.legacy?'View mask pair':'Load source, trim and masks';button.onclick=async()=>{if(!item.legacy){set('samimate_video_path',item.source);for(const [k,v] of Object.entries(item.request||{}))set('samimate_'+(k==='mask_frame_cap'?'frame_cap':k),k==='video_crop'?JSON.stringify(v||{}):v??'');set('samimate_subject_prompt',item.segmentation?.text_prompt||'person');if(item.segmentation?.backend)set('sam_backend',item.segmentation.backend);SAMIMATE_MASKS={...item,requestKey:samimateMaskRequestKey()};previewForInput('samimate_video_path',await previewUrlForPath(item.source))}await samimateShowMasks(item)};card.appendChild(button);host.appendChild(card)}if(!r.items.length)host.textContent='No local masks yet.'}catch(e){log('Mask gallery: '+e.message)}}
 async function sendSamimateH3(){
@@ -1018,7 +1409,7 @@ async function sendSamimateH3(){
     SAMIMATE_STATE={active:true,backend:'h3',prepared:masks.prepared,sourceVideo:p.video_path,referenceImage:p.image_path,subjectMask:masks.masks.mask_video_path,invertedMask:masks.masks.inverted_mask_video_path,runDir:folder.path,runName:folder.name,job:r.job.id,endpoint:r.endpoint_id,submittedAt:Date.now()};
     if(r.payload)$('samimate_payload_preview').value=JSON.stringify({endpoint_id:r.endpoint_id,payload:r.payload},null,2);
     samimateSetStatus('H3 submitted',r.job.id);watch(r.endpoint_id,r.job.id,'samimate',{payload:p,estimateSec:estimateSecFor('samimate',p),startedAt:SAMIMATE_STATE.submittedAt});
-  }catch(e){samimateSetStatus('Error');alert(e.message)}finally{btn.disabled=false;btn.textContent='Run SAMimate → H3'}
+  }catch(e){samimateSetStatus('SAMimate submission failed',e.message);log('SAMimate submission failed: '+e.message);alert(e.message)}finally{btn.disabled=false;btn.textContent='Run SAMimate → H3'}
 }
 
 async function samimateRecentUploads(id,event){try{const kind=id==='samimate_video_path'?'video':'image',r=await api('/api/uploads/recent?kind='+kind);const paths=[...new Set([...recentPathsForInput(id),...r.items.map(i=>i.path)])];localStorage.setItem(inputRecentKey(id),JSON.stringify(paths.slice(0,30)));togglePathRecent(id,event)}catch(e){log('Recent uploads: '+e.message)}}
@@ -1026,4 +1417,4 @@ async function samimateRecentUploads(id,event){try{const kind=id==='samimate_vid
 function samimateAutoSize(width,height){let scale=Math.min(1,4096/Math.max(width,height),Math.sqrt(2000000/(width*height)));return {width:Math.max(32,Math.floor(width*scale/32)*32),height:Math.max(32,Math.floor(height*scale/32)*32)}}
 
 // Runtime choices persist independently of the active H3 workflow family.
-for (const id of ['h3_context_windows', 'h3_video_decoder']) $(id)?.addEventListener('change', persistSettingsSoon);
+for (const id of ['h3_context_windows', 'h3_video_decoder', 'h3_shift_video', 'h3_shift_audio', ...Object.keys(H3_CONTEXT_FIELDS).map(key=>'h3_'+key)]) $(id)?.addEventListener('change', persistSettingsSoon);

@@ -1,0 +1,11 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('static/workspace.js','utf8');
+const display=source.slice(source.indexOf('  function display(d){'),source.indexOf('  async function refreshMonitor('));
+const elements={},job={status:'IN_QUEUE'};
+const scope={document:{getElementById:id=>elements[id]||(elements[id]={})},jobs:new Map([['job',job]]),selected:'job',Date,Math,Number,JSON};
+vm.createContext(scope);vm.runInContext(display,scope);
+const diagnostic={stage:'sampling',updated_at:new Date(Date.now()-33571000).toISOString(),total_steps:4,step:2};
+scope.display(diagnostic);assert.match(elements.monitor_stage.textContent,/Last recorded activity \(not live\)/);assert.equal(elements.monitor_progress.hidden,true);
+job.status='IN_PROGRESS';diagnostic.updated_at=new Date().toISOString();scope.display(diagnostic);assert(!elements.monitor_stage.textContent.includes('not live'));assert.equal(elements.monitor_progress.hidden,false);
+job.status='COMPLETED';scope.display(diagnostic);assert.match(elements.monitor_stage.textContent,/not live/);assert.equal(elements.monitor_progress.hidden,true);
+console.log('Stale, queued and completed snapshots are historical; fresh running progress remains live');

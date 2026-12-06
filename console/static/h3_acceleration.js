@@ -18,7 +18,7 @@
   function fields(prefix) {
     const names = ['sampler','scheduler','steps','pass1_split','second_pass_sigma','attention',
       'attention_profile','cache_enabled','latent_upscale','megapixels'];
-    if (prefix === 'h3') names.push('no_turbo','use_larry','sparse_trained_weights',
+    if (prefix === 'h3') names.push('turbo_enabled','use_larry','sparse_trained_weights',
       'sparse_keep_percent','sparse_start_percent','sparse_end_percent',
       'fl2va_model','ref2va_model','loras');
     else names.push('model','loras');
@@ -42,7 +42,7 @@
       delete snapshots[prefix];
       saveSnapshots();
       if (prefix === 'h3') {
-        $('h3_no_turbo')?.dispatchEvent(new Event('change', {bubbles: true}));
+        $('h3_turbo_enabled')?.dispatchEvent(new Event('change', {bubbles: true}));
         renderH3LoraActive();
       }
       status.textContent = 'Custom settings restored. No acceleration preset is applied.';
@@ -63,13 +63,12 @@
     if (select && !Array.from(select.options).some(option => option.value === model)) select.add(new Option(model, model));
     set(modelControl, model);
     set(prefix + '_sampler', 'euler'); set(prefix + '_scheduler', 'simple');
-    set(prefix + '_steps', steps); set(prefix + '_pass1_split', steps);
-    if (val(prefix + '_second_pass_sigma') === '4') set(prefix + '_second_pass_sigma', '2');
+    set(prefix + '_steps', steps);
     setChk(prefix + '_cache_enabled', false);
     set(prefix + '_attention', pdd ? 'auto' : 'sla');
     set(prefix + '_attention_profile', pdd ? 'auto' : 'sla');
     if (prefix === 'h3') {
-      setChk('h3_no_turbo', true); setChk('h3_use_larry', false);
+      setChk('h3_turbo_enabled', false); setChk('h3_use_larry', false);
       setChk('h3_sparse_trained_weights', !pdd);
       if (!pdd) {
         set('h3_sparse_keep_percent', 15); set('h3_sparse_start_percent', 0); set('h3_sparse_end_percent', 1);
@@ -80,20 +79,21 @@
         else items.push({name, strength: 1, enabled: true});
         setH3Loras(items, false);
       }
-      $('h3_no_turbo').dispatchEvent(new Event('change', {bubbles: true}));
+      $('h3_turbo_enabled').dispatchEvent(new Event('change', {bubbles: true}));
     }
     if (prefix === 'pb') pbUpdateGenerationControls();
     status.textContent = pdd
-      ? 'PDD uses its full output heads and exact 8-step Euler schedule. Refinement uses the dense base model. Requires the updated worker image.'
-      : 'SLA uses the paired FL2VA model/LoRA, 15% exact blocks, Euler 4 steps, and 6/3 shifts. No Larry sampler.';
+      ? 'PDD uses its full output heads and an 8-step Euler schedule. Its trained shifts are 12 video and 3 audio. Custom shifts are experimental. Refinement uses the dense base model.'
+      : 'SLA uses the paired FL2VA model/LoRA, 15% exact blocks, and 4 Euler steps. Its default shifts are 6 video and 3 audio.';
     persist(prefix);
   }
   function install(prefix, saved) {
     const anchor = $(prefix + '_sampler');
     if (!anchor || $(prefix + '_acceleration_recipe')) return;
-    const box = document.createElement('div'); box.className = 'card';
-    box.innerHTML = `<h4>Acceleration recipe</h4><label>Recipe<select id="${prefix}_acceleration_recipe"><option value="custom">Custom — keep current sampler/model</option><option value="pdd8">PDD — full head bank, Euler 8 steps</option><option value="sla4" ${prefix === 'pb' ? 'disabled' : ''}>SLA — paired FL2V weights, Euler 4 steps</option></select></label><p id="${prefix}_acceleration_status" class="hint" role="status">Presets apply only when selected. Sol and SLA attention are available in Attention workflow. VSA requires compatible FastH3 weights and is unavailable.</p>`;
-    anchor.closest('label').parentElement.after(box);
+    const box = prefix==='h3'?$('h3_acceleration_fields'):document.createElement('div');
+    if(prefix==='pb')box.className='card';
+    box.innerHTML = `${prefix==='pb'?'<h4>Acceleration recipe</h4>':''}<label title="Apply the model, sampler, and step count for a supported acceleration recipe.">Recipe<select id="${prefix}_acceleration_recipe"><option value="custom">Custom — keep current sampler/model</option><option value="pdd8">PDD — full head bank, Euler 8 steps</option><option value="sla4" ${prefix === 'pb' ? 'disabled' : ''}>SLA — paired FL2V weights, Euler 4 steps</option></select></label><p id="${prefix}_acceleration_status" class="hint" role="status">Choose a recipe to apply its settings.</p>`;
+    if(prefix==='pb')anchor.closest('.fields').after(box);
     set(prefix + '_acceleration_recipe', saved || 'custom');
     $(prefix + '_acceleration_recipe').onchange = () => void choose(prefix);
   }

@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 
 import requests
 import imageio_ffmpeg
+import refmod_library as refmods
 
 PROMPT_BOOK_BASE = os.environ.get("PROMPT_BOOK_URL", "http://127.0.0.1:8788").rstrip("/")
 WORKFLOW_ROOT = Path(os.environ.get("PROMPT_BOOK_WORKFLOW_DIR", r"Z:\Grok\workflows\sla-bench"))
@@ -30,16 +31,23 @@ BETA5_MODEL = "10Eros_Max_h3_TURBO-hybrid_beta5.safetensors"
 # Legacy API clients may still supply main-H3 generation settings. The browser
 # now sends Prompt Book's own controls, and book references always replace stale
 # main-H3 photo/video/prompt fields.
+from h3_workflow_options import CONTEXT_DEFAULTS, first_pass_steps, workflow_options
+
+REFINEMENT_FIELDS = ("pass1_split_enabled", "refine_steps", "refine_start_sigma", "refine_sigmas",
+                     "second_pass_schedule", "second_pass_scheduler", "second_pass_steps", "second_pass_denoise")
+
 H3_GENERATION_FIELDS = {
+    *REFINEMENT_FIELDS,
+    *CONTEXT_DEFAULTS,
     "steps", "sampler", "scheduler", "megapixels", "final_megapixels",
-    "latent_upscale", "rtx_upscale", "pass1_split", "second_pass_sigma",
+    "latent_upscale", "rtx_upscale", "rtx_long_edge", "pass1_split", "second_pass_sigma",
     "context_windows", "video_decoder", "latent_upscale_model", "latent_upscale_precision", "cache_enabled", "cache_threshold", "attention", "attention_profile", "reference_resolution",
-    "seed", "seed_random", "turbo_enabled", "use_larry", "turbo_family",
+    "shift_video", "shift_audio", "seed", "seed_random", "turbo_enabled", "use_larry", "turbo_family",
     "turbo_lora", "turbo_strength", "pdd_enabled", "sampling_preset",
     "sparse_keep_percent", "sparse_tau", "sparse_start_percent",
     "sparse_end_percent", "sparse_trained_weights", "ref2va_model",
     "text_encoder", "video_vae", "audio_vae", "clip_projection",
-    "advanced_json", "delivery", "max_runtime_seconds",
+    "advanced_json", "delivery", "max_runtime_seconds", "power_loras", "power_lora_balance", "power_lora_quantized", "power_lora_adaln", "refmods",
 }
 
 PROMPT_BOOK_WORKFLOWS: dict[str, dict[str, Any]] = {
@@ -241,6 +249,23 @@ def upload_prompt_book_workflows(helper: Any, force: bool = False) -> list[dict[
     return results
 
 
+def book_post(path: str, payload: dict[str, Any], timeout: int = 60) -> Any:
+    url = PROMPT_BOOK_BASE + path
+    try:
+        response = requests.post(url, json=payload, timeout=timeout)
+    except requests.RequestException as exc:
+        raise ValueError(f"Prompt book at {PROMPT_BOOK_BASE} is not reachable. Start it on port 8788.") from exc
+    if response.status_code >= 400:
+        detail = ""
+        try:
+            body = response.json()
+            detail = str(body.get("error") or "")[:300]
+        except Exception:
+            detail = response.text[:300]
+        raise ValueError(detail or f"Prompt book returned HTTP {response.status_code}")
+    return response.json()
+
+
 def book_json(path: str, timeout: int = 60) -> Any:
     url = PROMPT_BOOK_BASE + path
     try:
@@ -291,6 +316,14 @@ def video_has_audio(path: str) -> bool:
     if "Input #0" not in details:
         raise ValueError(f"Could not inspect scene audio: {source.name}")
     return bool(re.search(r"Stream #.*\bAudio:", details))
+
+
+def scene_audio_mode(data: dict[str, Any]) -> str:
+    """Passthrough muxes the clip audio onto the output. Reference lets H3 generate it."""
+    raw = str(data.get("scene_audio_mode") or "passthrough").strip().lower()
+    if raw in {"passthrough", "reference"}:
+        return raw
+    raise ValueError("Scene audio must be passthrough or reference")
 
 
 def flag(data: dict[str, Any], name: str, default: bool) -> bool:
@@ -465,6 +498,8 @@ def slim_catalog(raw: dict[str, Any]) -> dict[str, Any]:
             "pair": bool(item.get("pair")),
             "thumb": Path(str(item.get("thumb") or "")).name,
             "image_count": len(item.get("images") or []),
+            "person_id": item.get("person_id") or "",
+            "identity": item.get("identity") or "",
         })
     videos = []
     for item in raw.get("videos") or []:
@@ -489,6 +524,11 @@ def slim_catalog(raw: dict[str, Any]) -> dict[str, Any]:
         "videos": videos,
         "subject_folders": sorted({item["folder"] for item in subjects if item["folder"]}),
         "scene_folders": sorted({item["folder"] for item in videos if item["folder"]}),
+        "people": [
+            {"id": item.get("id") or "", "label": item.get("label") or ""}
+            for item in raw.get("people") or []
+            if item.get("id")
+        ],
     }
 
 
@@ -511,11 +551,11 @@ def build_prompt_book_h3_request(
     final_megapixels = parse_number(data.get("final_megapixels"), float(preset["final_megapixels"]), 0.2, 2.0, "Latent upscale MP")
     cache_threshold = None
     split = int(parse_number(data.get("pass1_split"), max(1, steps - 1), 1, 1000, "First-pass split", whole=True))
-    second_sigma = int(parse_number(data.get("second_pass_sigma"), 2, 1, 5, "Second-pass sigmas", whole=True))
-    if latent:
+    second_sigma = int(parse_number(data.get("second_pass_sigma"), 1 if steps >= 8 else 2, 1, 7, "Second-pass sigmas", whole=True))
+    if latent and "pass1_split_enabled" not in data:
         if split > steps:
             raise ValueError("First-pass split cannot exceed the step count")
-        if split == steps and second_sigma == 4:
+        if split == steps and second_sigma == 4 and data.get("second_pass_schedule", "sigmas") != "basic":
             raise ValueError("Remaining sigmas require a first-pass split below the step count")
     if attention == "vsa" and not flag(data, "sparse_trained_weights", False):
         raise ValueError("VSA needs the trained-weights confirmation")
@@ -586,7 +626,16 @@ def build_prompt_book_h3_request(
             prompt = override
     if not prompt:
         raise ValueError("Prompt book returned an empty prompt")
+    assignments = data.get("refmod_assignments") or {}
+    if not isinstance(assignments, dict):
+        raise ValueError("Prompt Book RefMod assignments must be an object")
+    selected_refmods = refmods.active_rows(assignments, subject_id, subject_b_id)
+    prompt = refmods.prompt_with_refmods(prompt, assignments, subject_id, subject_b_id)
     slots = (photos + ["", "", "", ""])[:4]
+    has_audio = video_has_audio(video)
+    audio_mode = scene_audio_mode(data)
+    # The uploaded clip is already cut to this window, audio included.
+    # Passthrough tells the RunPod graph to play that audio. It is not a reference.
     request: dict[str, Any] = {
         "source_workflow": "prompt_book",
         "task": "r2v",
@@ -595,7 +644,8 @@ def build_prompt_book_h3_request(
         "photo_paths": slots,
         "keyframe_positions": ["", "", "", ""],
         "reference_video_paths": [video],
-        "reference_video_audio": [video_has_audio(video)],
+        "reference_video_audio": [False if audio_mode == "passthrough" else has_audio],
+        "scene_audio_mode": audio_mode,
         "reference_video_settings": [{
             "force_rate": 24,
             "start_frame": trim_frames,
@@ -608,9 +658,14 @@ def build_prompt_book_h3_request(
         "video_vae": "minimax_h3_video_vae_fp16.safetensors",
         "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
         "reference_audio_paths": [],
+        "passthrough_video_audio": [True] if audio_mode == "passthrough" and has_audio else [],
+        "mute_output_audio": audio_mode == "passthrough" and not has_audio,
         "use_multi_image": False,
         "latent_upscale": latent,
+        "latent_upscale_model": data.get("latent_upscale_model") or "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        "latent_upscale_precision": data.get("latent_upscale_precision", "auto"),
         "rtx_upscale": rtx,
+        "rtx_long_edge": data.get("rtx_long_edge", 1920),
         "turbo_enabled": False,
         "use_larry": False,
         "attention": attention,
@@ -621,11 +676,13 @@ def build_prompt_book_h3_request(
         "steps": steps,
         "pass1_split": split,
         "second_pass_sigma": second_sigma,
+        "second_pass_schedule": data.get("second_pass_schedule") or "sigmas",
+        "second_pass_scheduler": data.get("second_pass_scheduler") or "linear_quadratic",
+        "second_pass_steps": data.get("second_pass_steps", 3),
+        "second_pass_denoise": data.get("second_pass_denoise", .3),
         "diagnostic_frames": flag(data, "diagnostic_frames", False),
         "reference_resolution": data.get('reference_resolution', 'generation'),
         "megapixels": megapixels,
-        "latent_upscale_model": data.get("latent_upscale_model") or "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
-        "latent_upscale_precision": data.get("latent_upscale_precision", "auto"),
         "final_megapixels": final_megapixels,
         "sparse_keep_percent": parse_number(data.get("sparse_keep_percent"), 10, 0.5, 95, "Sparse keep percent"),
         "sparse_tau": parse_number(data.get("sparse_tau"), 1.3, 0, 4, "Sol threshold"),
@@ -647,12 +704,18 @@ def build_prompt_book_h3_request(
         # Ordinary workflow LoRAs are validated and normalized by the shared
         # H3 submission path, exactly like LoRAs from the main H3 tab.
         "loras": data.get("loras") or [],
+        "power_loras": data.get("power_loras") or [],
+        "power_lora_balance": data.get("power_lora_balance", False),
+        "power_lora_quantized": data.get("power_lora_quantized", "auto"),
+        "power_lora_adaln": data.get("power_lora_adaln", "auto"),
+        "refmods": selected_refmods,
         "advanced_json": "{}",
     })
     inherited = data.get("h3_generation")
     explicit_generation = {key: request[key] for key in (
         "steps", "sampler", "scheduler", "megapixels", "final_megapixels",
-        "latent_upscale", "rtx_upscale", "pass1_split", "second_pass_sigma",
+        "latent_upscale", "rtx_upscale", "rtx_long_edge", "pass1_split", "second_pass_sigma", "second_pass_schedule",
+        "second_pass_scheduler", "second_pass_steps", "second_pass_denoise",
         "context_windows", "video_decoder", "latent_upscale_model", "latent_upscale_precision",
         "cache_enabled", "cache_threshold", "attention", "seed_random",
         "diagnostic_frames", "ref2va_model", "reference_resolution",
@@ -675,8 +738,23 @@ def build_prompt_book_h3_request(
                      lora_key(item) != lora_key(extra)]
             loras.append(extra)
         request["loras"] = loras
+        # Prompt Book's Power rows are independent of the H3 tab's saved rows.
+        request["power_loras"] = data.get("power_loras") or []
+        request["power_lora_balance"] = data.get("power_lora_balance", False)
+        request["power_lora_quantized"] = data.get("power_lora_quantized", "auto")
+        request["power_lora_adaln"] = data.get("power_lora_adaln", "auto")
+        request["refmods"] = selected_refmods
         request["seed_random"] = inherited.get("seed_random", False)
     request.update(explicit_generation)
+    for field in (*CONTEXT_DEFAULTS, *REFINEMENT_FIELDS, "text_encoder", "video_vae", "audio_vae"):
+        if field in data:
+            request[field] = data[field]
+    for field in ("shift_video", "shift_audio"):
+        if field in data:
+            if data[field] in (None, ""):
+                request.pop(field, None)
+            else:
+                request[field] = data[field]
     request['attention_profile'] = str(data.get('attention_profile') or request.get('attention_profile') or 'custom')
     # Prompt Book never sends a separate Turbo LoRA or its dedicated sampler,
     # even if an older caller passed enabled main-H3 settings.
@@ -696,10 +774,10 @@ def build_prompt_book_h3_request(
     request["latent_upscale"] = flag(request, "latent_upscale", False)
     request["rtx_upscale"] = flag(request, "rtx_upscale", False)
     request["pass1_split"] = int(parse_number(request.get("pass1_split"), 6, 1, 1000, "First-pass split", whole=True))
-    request["second_pass_sigma"] = int(parse_number(request.get("second_pass_sigma"), 1, 1, 5, "Second-pass sigmas", whole=True))
-    if request["latent_upscale"] and request["pass1_split"] > request["steps"]:
+    request["second_pass_sigma"] = int(parse_number(request.get("second_pass_sigma"), 1, 1, 7, "Second-pass sigmas", whole=True))
+    if request["latent_upscale"] and "pass1_split_enabled" not in request and request["pass1_split"] > request["steps"]:
         raise ValueError("First-pass split cannot exceed the step count")
-    if request["latent_upscale"] and request["pass1_split"] == request["steps"] and request["second_pass_sigma"] == 4:
+    if request["latent_upscale"] and request.get("second_pass_schedule", "sigmas") == "sigmas" and "pass1_split_enabled" not in request and request["pass1_split"] == request["steps"] and request["second_pass_sigma"] == 4:
         raise ValueError("Remaining sigmas require a first-pass split below the step count")
     request["attention"] = parse_sampling(request.get("attention"), ATTENTION_MODES, "auto", "attention")
     request["cache_enabled"] = False
@@ -710,6 +788,8 @@ def build_prompt_book_h3_request(
     if data.get('acceleration_recipe'):
         from h3_acceleration import recipe
         request = recipe({**request, 'acceleration_recipe': data['acceleration_recipe']})
+    if any(field in request for field in REFINEMENT_FIELDS):
+        first_pass_steps(workflow_options(request), request["steps"], request.get("acceleration_recipe"))
     if isinstance(data.get("settings"), dict):
         request["settings"] = data["settings"]
     endpoint = str(data.get("h3_endpoint_id") or "").strip()
@@ -727,6 +807,7 @@ def build_prompt_book_h3_request(
         "trim_end": trim_start + reference_duration,
         "reference_duration": reference_duration,
         "reference_frame_cap": frame_cap,
+        "scene_audio_mode": audio_mode,
         "source_duration": scene.get("duration_sec") or 0,
         "aspect_ratio": request["aspect_ratio"],
         "photos": len(photos),

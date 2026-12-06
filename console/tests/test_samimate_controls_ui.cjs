@@ -6,10 +6,10 @@ const fields = {
   samimate_prompt: 'Exact custom prompt', samimate_prompt_mode: 'custom',
   samimate_seed: '0', samimate_width: '1280', samimate_height: '720',
 };
-const selected = {steps: 8, sampler: 'euler', scheduler: 'simple', turbo_enabled: true,
+const selected = {steps: 8, sampler: 'euler', scheduler: 'simple', video_decoder: 'sol_fp16', turbo_enabled: true,
   turbo_lora: 'chosen_ref2v_turbo.safetensors', ref2va_model: 'chosen.safetensors'};
 const scope = {
-  h3Settings: () => ({task: 'fl2v', steps: 20, sampler: 'h3_turbo', seed_random: true}),
+  h3Settings: () => ({task: 'fl2v', steps: 20, sampler: 'h3_turbo', video_decoder: 'original', context_windows: true, workflow_variant: 'fflf_20260920', seed_random: true}),
   samimateH3Options: () => selected, payloadSettings: () => ({}),
   val: id => fields[id] || '', intFieldOrDefault: (id, fallback) => Number(fields[id] || fallback),
   samimateH3Duration: () => 5, samimateReferencePaths: () => ['identity.png'],
@@ -22,6 +22,9 @@ vm.runInContext('let SAMIMATE_MASKS=null', scope);
 let p = scope.samimateH3Payload();
 assert.equal(p.task, 'r2v');
 assert.equal(p.steps, 8);
+assert.equal(p.video_decoder, 'sol_fp16');
+assert.equal(p.workflow_variant, 'legacy');
+assert.equal(p.context_windows, false);
 assert.equal(p.turbo_enabled, true);
 assert.equal(p.ref2va_model, 'chosen.safetensors');
 assert.equal(p.prompt_mode, 'custom');

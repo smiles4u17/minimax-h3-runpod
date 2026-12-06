@@ -7,7 +7,7 @@ import app
 
 
 class OutputDeliveryTests(unittest.TestCase):
-    def test_concurrent_polls_download_once_and_missing_file_can_recover(self):
+    def test_concurrent_polls_download_once_and_respect_deleted_file(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             target = root / 'output.mp4'
@@ -23,8 +23,30 @@ class OutputDeliveryTests(unittest.TestCase):
                 self.assertEqual(results, [[str(target)]] * 2)
                 self.assertEqual(save.call_count, 1)
                 target.unlink()
-                poll(0)
-                self.assertEqual(save.call_count, 2)
+                self.assertEqual(poll(0), [])
+                self.assertEqual(save.call_count, 1)
+
+    def test_download_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'h3'
+            for ext, folder in [('.mp4', root), ('.json', root / 'JSON'), ('.PNG', root / 'PNG')]:
+                self.assertEqual(app.next_output_path(root, 'H3', ext).parent, folder)
+
+    def test_s3_folder_download_flattens_and_groups_companions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            helper = mock.Mock()
+            helper.call.return_value = {'Contents': [
+                {'Key': key, 'Size': 3} for key in
+                ['output/nested/clip.mp4', 'output/other/clip.mp4',
+                 'output/nested/info.json', 'output/nested/frame.png']]}
+            with mock.patch.object(app, 'settings', return_value={'output_dir': directory}), \
+                 mock.patch.object(app, 'require_named_s3', return_value=('main', helper)):
+                helper.download_key.side_effect = lambda key, path: Path(path).write_bytes(b'abc')
+                result = app.s3_download_prefix({'prefix': 'output/'})
+            root = Path(result['path'])
+            self.assertEqual(len(list(root.glob('*.mp4'))), 2)
+            self.assertEqual(len(list((root / 'JSON').glob('*.json'))), 1)
+            self.assertEqual(len(list((root / 'PNG').glob('*.png'))), 1)
 
     def test_failed_atomic_write_preserves_existing_document(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -362,6 +362,40 @@ class WorkflowTests(unittest.TestCase):
         self.assertAlmostEqual(workflow["9171"]["inputs"]["lora_1"]["strength"], 0.3)
         self.assertTrue(post.call_args.args[0].endswith('/h3_power_lora_stack/balance'))
 
+    def test_refmods_wrap_each_pass_and_bypass_when_empty(self) -> None:
+        for task in ('t2v', 'fl2v', 'r2v'):
+            with self.subTest(task=task), mock.patch.object(handler, '_model_exists', return_value=True):
+                base = {'task': task, 'prompt': 'test', 'turbo_enabled': False,
+                        'latent_upscale': True, 'steps': 8, 'refmods': [
+                            {'name': 'abc__Teals.safetensors', 'strength': .7, 'copies': 2},
+                            {'name': 'def__Blonde.safetensors', 'strength': 1, 'components': 'Visual'}]}
+                if task == 'fl2v': base['first_frame'] = asset('first.png')
+                if task == 'r2v': base['references'] = [asset('ref.png')]
+                graph, meta = handler.build_preset(base)
+                self.assertEqual(graph['9700']['class_type'], 'MiniMaxH3RefModsLoader')
+                self.assertEqual(graph['9700']['inputs']['mod_1'], 'abc__Teals')
+                self.assertEqual(graph['9700']['inputs']['copies_1'], 2)
+                self.assertEqual(graph['9700']['inputs']['mod_2'], 'def__Blonde')
+                self.assertEqual(graph['9700']['inputs']['mod_3'], '(none)')
+                for node in graph.values():
+                    if node['class_type'] == 'BasicGuider':
+                        source = node['inputs']['conditioning']
+                        self.assertEqual(graph[source[0]]['class_type'], 'MiniMaxH3RefModApply')
+                        self.assertEqual(graph[source[0]]['inputs']['mods'], ['9700', 0])
+                self.assertEqual(len(meta['refmods']), 2)
+                graph_off, _ = handler.build_preset(dict(base, refmods=[]))
+                self.assertNotIn('9700', graph_off)
+                self.assertFalse(any(n['class_type'] == 'MiniMaxH3RefModApply' for n in graph_off.values()))
+
+    def test_refmod_rejects_missing_file_and_excess_slots(self) -> None:
+        with self.assertRaisesRegex(handler.InputError, 'at most eight'):
+            handler.build_preset({'task': 't2v', 'prompt': 'test', 'turbo_enabled': False,
+                                  'refmods': [{'name': 'x.safetensors'}] * 9})
+        with mock.patch.object(handler, '_model_exists', side_effect=lambda folder, name: folder != 'refmods'):
+            with self.assertRaisesRegex(handler.InputError, 'not installed'):
+                handler.build_preset({'task': 't2v', 'prompt': 'test', 'turbo_enabled': False,
+                                      'refmods': [{'name': 'x.safetensors'}]})
+
     def test_turbo_disabled_uses_native_sampler_and_selected_models(self) -> None:
         workflow, metadata = handler.build_preset({
             "task": "fl2v",

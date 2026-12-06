@@ -20,7 +20,7 @@
     const id = selected(prefix), profile = catalog.profiles[id];
     const card = catalog.cards[value(prefix + '_attention_card')];
     const hint = document.getElementById(prefix + '_attention_profile_hint');
-    hint.textContent = [card ? card.label + ': ' + card.encoder + ' encoder, Auto tries Sage, then native. Sol remains selectable.' : catalog.note,
+    hint.textContent = [card ? card.label + ': ' + card.encoder + ' encoder; Auto chains Sage then MiniMax H3 Sol attention when available.' : catalog.note,
                         profile?.evidence || '',
                         prefix === 'pb' ? 'SLA preserves the selected model and sampler. VSA is unavailable until compatible weights are validated.' : ''].filter(Boolean).join(' ');
 
@@ -28,6 +28,17 @@
   function install(prefix, saved = 'custom') {
     const attention = document.getElementById(prefix + '_attention');
     if (!attention || document.getElementById(prefix + '_attention_profile')) return;
+    if (prefix === 'h3') {
+      const profile = document.createElement('input');
+      profile.type = 'hidden';
+      profile.id = 'h3_attention_profile';
+      profile.value = catalog.profiles[saved] && !catalog.profiles[saved].disabled ? saved : 'custom';
+      attention.closest('label').after(profile);
+      const useManualControls = () => { profile.value = 'custom'; window.persistSettingsSoon?.(); };
+      attention.addEventListener('change', useManualControls);
+      document.getElementById('h3_cache_enabled')?.addEventListener('change', useManualControls);
+      return;
+    }
     const container = document.createElement('div'); container.className = 'card attentionProfiles';
     container.innerHTML = `<h4>Attention workflow</h4><label>Card preview<select id="${prefix}_attention_card"><option value="">Allocated worker · automatic</option></select></label><label>Configuration<select id="${prefix}_attention_profile"></select></label><p id="${prefix}_attention_profile_hint" class="hint" role="status"></p>`;
     attention.closest('label').after(container);

@@ -8,6 +8,13 @@ import threading
 import time
 
 
+def organized_output_dir(root, extension):
+    """Keep videos at the destination root and group JSON/PNG companions."""
+    root = Path(root)
+    folder = {".json": "JSON", ".png": "PNG"}.get(extension.lower())
+    return root / folder if folder else root
+
+
 def digest(path, algorithm="sha256"):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, algorithm).hexdigest()
@@ -94,10 +101,10 @@ class OutputSync:
                                 version = f"{etag}|{size}|{modified}"
                                 try:
                                     if record and record["version"] == version:
-                                        path = Path(record["path"])
-                                        if path.is_file() and path.stat().st_size == size:
-                                            existing += 1
-                                            continue
+                                        # A successful delivery is permanent history, even if
+                                        # the user later moves or deletes the local file.
+                                        existing += 1
+                                        continue
                                     candidates = local.get(size, [])
                                     match = None
                                     # Single-part S3 ETags let us recognize numbered local outputs without downloading again.
@@ -110,9 +117,9 @@ class OutputSync:
                                                 match = candidate
                                                 break
                                     if match is None:
-                                        folder = root / "recovered" / identity[:12]
+                                        folder = organized_output_dir(root / "recovered", Path(key).suffix)
                                         folder.mkdir(parents=True, exist_ok=True)
-                                        target = folder / (hashlib.sha256(f"{key}|{version}".encode()).hexdigest()[:24] + Path(key).suffix.lower())
+                                        target = folder / (hashlib.sha256(f"{identity}|{key}|{version}".encode()).hexdigest()[:24] + Path(key).suffix.lower())
                                         partial = target.with_suffix(target.suffix + ".part")
                                         try:
                                             helper.download_key(key, partial)

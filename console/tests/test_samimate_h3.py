@@ -83,12 +83,12 @@ class SAMimateH3Tests(unittest.TestCase):
                 path = root / name
                 cmd = [app.ffmpeg_bin(), '-y', '-v', 'error', '-f', 'lavfi', '-i', source]
                 if audio:
-                    cmd += ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000']
+                    cmd += ['-f', 'lavfi', '-i', f'sine=frequency={audio}:sample_rate=48000']
                 cmd += ['-t', '2', '-c:v', 'ffv1', '-c:a', 'pcm_s16le', str(path)]
                 subprocess.run(cmd, check=True, capture_output=True)
                 return str(path)
-            source = make('source.mkv', f'testsrc2=size=96x64:rate={fps}', True)
-            foreground = make('foreground.mkv', 'color=red:size=96x64:rate=24')
+            source = make('source.mkv', f'testsrc2=size=96x64:rate={fps}', 440)
+            foreground = make('foreground.mkv', 'color=red:size=96x64:rate=24', 880)
             mask = make('mask.mkv', 'color=black:size=96x64:rate=24,drawbox=x=32:y=0:w=32:h=64:color=white:t=fill')
             prepared = app.prepare_samimate_h3({'video_path': source, 'video_start': 0.5, 'video_end': 1.5, 'width': 96, 'height': 64})
             self.assertEqual(prepared['frame_count'], 24)

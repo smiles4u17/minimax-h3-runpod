@@ -199,7 +199,7 @@ input,select,textarea{border-radius:8px}
 .h3LoraPicker{display:grid;grid-template-columns:minmax(240px,1fr) 110px auto;gap:10px;align-items:end;margin:10px 0}
 .h3LoraPicker label{margin:0}.h3LoraPicker button{margin-bottom:1px}
 .h3LoraActive{display:flex;flex-direction:column;gap:7px;min-height:40px;padding:8px;border:1px solid #30455f;border-radius:8px;background:#07111f;margin:8px 0}
-.h3LoraActiveRow{display:grid;grid-template-columns:70px minmax(180px,1fr) 120px auto;gap:10px;align-items:end;padding:8px;border:1px solid #334155;border-radius:8px;background:#0b1829}
+.h3LoraActiveRow{display:grid;grid-template-columns:70px minmax(180px,1fr) 120px auto auto;gap:10px;align-items:end;padding:8px;border:1px solid #334155;border-radius:8px;background:#0b1829}
 .h3LoraActiveRow .loraToggle{display:flex;align-items:center;gap:6px;align-self:center;white-space:nowrap}
 .loraToggle input{appearance:none;width:34px;height:20px;border-radius:12px;background:#475569;border:1px solid #64748b;padding:2px;cursor:pointer;flex-shrink:0}
 .loraToggle input::before{content:'';display:block;width:14px;height:14px;border-radius:50%;background:#f8fafc;transition:transform .15s}
@@ -211,10 +211,41 @@ input,select,textarea{border-radius:8px}
 .h3LoraActiveRow label{margin:0}.h3LoraActiveRow button{margin-bottom:1px}
 .h3LoraProgress{display:block;width:100%;height:14px;margin:8px 0;accent-color:#38bdf8}.h3LoraProgress.hidden{display:none}
 .h3LoraPanel details{margin-top:10px}.h3LoraPanel summary{cursor:pointer;color:#bfdbfe;font-weight:700}
+.h3LoraSubsection{border:1px solid #365f7a;border-radius:10px;background:#07111f;margin:10px 0;padding:0 12px 12px}
+.h3LoraSubsection>summary{cursor:pointer;color:#dbeafe;font-weight:800;padding:12px 0;list-style:none;display:flex;justify-content:space-between;align-items:center}
+.h3LoraSubsection>summary::-webkit-details-marker{display:none}
+.h3LoraSubsection:not([open])>summary .h3SectionChevron{transform:rotate(-90deg)}
+.h3LoraSubsection .h3LoraPanel{margin:0;border:0;padding:0;background:transparent}
+.h3PowerLoraPanel{color:#cbd5e1}
+.h3PowerToolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+.h3PowerToolbar button{background:#101e30;border-color:#365f7a;color:#dbeafe}
+.h3PowerToolbar button.selected{background:#075985;border-color:#38bdf8;color:#fff}
+.h3PowerMode,.h3PowerCount{font-size:12px;color:#94a3b8}
+.h3PowerAdvanced{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 12px}
+.h3PowerAdvanced label{min-width:160px;max-width:230px;margin:0;font-size:12px}
+.h3PowerRows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:6px}
+.h3PowerRow{display:grid;grid-template-columns:minmax(120px,1fr) 28px 80px auto;gap:8px;align-items:center;padding:7px 9px;border:1px solid #30455f;border-radius:8px;background:#0b1829;opacity:.68}
+.h3PowerRow.isOn{opacity:1;border-color:#3583ad}
+.h3PowerRow .loraToggle{display:flex;align-items:center;gap:8px;margin:0;min-width:0;font-size:13px}
+.h3PowerName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h3PowerRow .h3PowerHelp{padding:2px;width:25px;height:25px;border-radius:50%;font-weight:800;background:#163047;color:#bae6fd}
+.h3PowerRow input[type=number]{width:100%;margin:0;padding:5px;font-variant-numeric:tabular-nums}
+.h3PowerRow small{grid-column:1/-1;color:#8294a9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h3PowerRow .h3PowerDescription{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid #38bdf8;color:#dbeafe;font-size:12px;line-height:1.45}
+.h3PowerMove{font-size:11px;padding:5px 7px;white-space:nowrap}
+.h3LoraPanel[data-refmod-prefix] .h3LoraPicker{grid-template-columns:minmax(220px,1fr) 90px 80px auto auto}
+.h3RefmodRow{grid-template-columns:70px minmax(170px,1fr) 90px 80px minmax(180px,1fr) auto}
+.h3RefmodRow input[type=text]{min-width:160px}
+.h3PowerAvailability{color:#94a3b8;font-size:12px;margin:10px 0 0}
+@media(max-width:950px){.h3PowerRows{grid-template-columns:1fr}}
 @media(max-width:900px){.h3LoraUploadGrid,.h3LoraPicker,.h3LoraActiveRow{grid-template-columns:1fr}.h3LoraSource button,.h3LoraPicker button,.h3LoraActiveRow button{width:100%}}
+@media(max-width:900px){.h3LoraPanel[data-refmod-prefix] .h3LoraPicker,.h3RefmodRow{grid-template-columns:1fr}}
 
 /* v14.2 workflow polish */
 header{gap:18px;padding:14px 22px}
+.tabs #restart_console{display:inline-grid;place-items:center;flex:0 0 auto;min-width:34px;color:#f87171;border-color:#7f3038}
+.tabs #restart_console span{font:18px/1 "Segoe UI Symbol",sans-serif}
+.tabs #restart_console:hover,.tabs #restart_console:focus-visible{background:#491c26;border-color:#f87171;color:#fca5a5}
 header>div:first-child{min-width:250px}
 #version{margin:6px 0 0;font-size:13px;color:#9ca3af}
 .tabs{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
@@ -504,6 +535,10 @@ body.logsHidden .logHeader{height:38px}
 #promptbook .pbSpanTime{color:#8bd4ff;font-size:11px}
 #promptbook .pbSpanLabel{margin-top:2px;font-size:12px;line-height:1.3}
 #promptbook .pbSpanAction{margin-top:4px;color:#9aa3ad;font-size:11px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#promptbook .pbMoveRow{display:flex;gap:6px;margin:0 0 8px}
+#promptbook .pbMoveRow input,#promptbook .pbMoveRow select,#promptbook .pbMoveRow button{flex:1;min-width:0;background:#07111e;color:#eceef2;border:1px solid #334b66}
+#promptbook .pbMoveRow button{flex:0 0 auto;padding:2px 8px;cursor:pointer}
+#promptbook .pbLookMove{margin-top:6px;background:transparent;border:1px solid #334b66;color:#9aa3ad;padding:2px 8px;cursor:pointer}
 @media(max-width:900px){#promptbook .pbVideoLayout.open{grid-template-columns:minmax(0,1fr)}}
 #promptbook .videoTools{margin-top:12px}
 #promptbook .trimVideoPreview{max-height:280px;width:100%;background:#000}
@@ -525,3 +560,12 @@ body.logsHidden .logHeader{height:38px}
 
 /* The dashboard title bar already names this standalone LoRA section. */
 #pb_lora_section.dashboardCard > h3{display:none}
+
+/* Direct generation destination switches beside the Run controls. */
+.generationTargetSwitch{display:inline-flex;align-items:center;justify-content:center;gap:9px;margin:0;white-space:nowrap;font-size:12px;cursor:pointer}
+.generationTargetSwitch input[role="switch"]{appearance:none;-webkit-appearance:none;position:relative;width:42px;height:24px;min-width:42px;margin:0;padding:0;border:1px solid #526782;border-radius:999px;background:#34465f;cursor:pointer;transition:background .15s}
+.generationTargetSwitch input[role="switch"]::before{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#f1f5f9;transition:transform .15s}
+.generationTargetSwitch input[role="switch"]:checked{background:#2563eb;border-color:#60a5fa}
+.generationTargetSwitch input[role="switch"]:checked::before{transform:translateX(18px)}
+.generationTargetSwitch input[role="switch"]:focus-visible{outline:2px solid #93c5fd;outline-offset:3px}
+.pbSend{flex-wrap:wrap}
