@@ -2,9 +2,10 @@
 const H3_REFMODS = {items: [], assignments: {}};
 function refmodEsc(value) { return String(value ?? '').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
 function refmodRoot(prefix) { return document.querySelector(`[data-refmod-prefix="${prefix}"]`); }
+function refmodGirl() { return typeof PB==='undefined'?'':PB.person||''; }
 function refmodRows(prefix) {
   if(prefix!=='pb') { try { const rows=JSON.parse(document.getElementById(prefix+'_refmods')?.value||'[]'); return Array.isArray(rows)?rows:[]; } catch { return []; } }
-  const girl=document.getElementById('pb_refmod_girl')?.value;
+  const girl=refmodGirl();
   return Array.isArray(H3_REFMODS.assignments[girl])?H3_REFMODS.assignments[girl]:[];
 }
 function refmodStatus(prefix,message) { const el=refmodRoot(prefix)?.querySelector('.h3RefmodStatus');if(el)el.textContent=message; }
@@ -32,11 +33,6 @@ async function loadRefmods() {
   } catch(error) { for(const prefix of ['h3','pb','samimate_h3'])refmodStatus(prefix,error.message); }
 }
 function pbRenderRefmodGirls() {
-  const select=document.getElementById('pb_refmod_girl');
-  if(!select||typeof PB==='undefined'||!PB.catalog)return;
-  const current=PB.subject||select.value;
-  select.innerHTML='<option value="">Choose a girl…</option>'+PB.catalog.subjects.map(row=>`<option value="${refmodEsc(row.id)}">${refmodEsc(row.label||row.id)}</option>`).join('');
-  if([...select.options].some(option=>option.value===current))select.value=current;
   refmodPaintRows('pb');
 }
 function refmodPaintRows(prefix) {
@@ -54,12 +50,12 @@ async function refmodPersist(prefix,rows) {
     window.persistSettingsSoon?.();
     refmodPaintRows(prefix);return;
   }
-  const girl=document.getElementById('pb_refmod_girl')?.value;
-  if(!girl)throw new Error('Choose a Prompt Book girl first');
+  const girl=refmodGirl();
+  if(!girl)throw new Error('Open a Prompt Book girl first');
   const result=await refmodRequest('/api/h3/refmods/assign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subject_id:girl,refmods:rows})});
   H3_REFMODS.assignments[girl]=result.refmods;
   refmodPaintRows('pb');
-  if(typeof pbResetPrompt==='function'&&typeof PB!=='undefined'&&(girl===PB.subject||girl===PB.subjectB))void pbResetPrompt();
+  if(typeof pbResetPrompt==='function'&&typeof PB!=='undefined'&&PB.catalog?.subjects?.some(row=>row.person_id===girl&&(row.id===PB.subject||row.id===PB.subjectB)||row.id===girl&&(row.id===PB.subject||row.id===PB.subjectB)))void pbResetPrompt();
 }
 async function refmodAdd(prefix) {
   try {
@@ -69,8 +65,8 @@ async function refmodAdd(prefix) {
     if(!Number.isFinite(strength)||strength<0||strength>1||!Number.isInteger(copies)||copies<1||copies>10)throw new Error('Strength must be 0–1 and copies 1–10');
     const rows=refmodRows(prefix).slice();
     const item=H3_REFMODS.items.find(row=>row.name===name);
-    const girl=document.getElementById('pb_refmod_girl')?.value;
-    const identity=prefix==='pb'&&typeof PB!=='undefined'?PB.catalog?.subjects?.find(row=>row.id===girl)?.identity||'':'';
+    const girl=refmodGirl();
+    const identity=prefix==='pb'&&typeof PB!=='undefined'?PB.catalog?.subjects?.find(row=>(row.person_id||row.id)===girl)?.identity||'':'';
     const description=identity||(item?.description&&item.description!==item.label?item.description:'');
     const existing=rows.find(row=>row.name===name);
     if(existing)Object.assign(existing,{strength,copies,enabled:true});
@@ -94,17 +90,18 @@ async function refmodUpload(prefix) {
     refmodStatus(prefix,result.deduplicated?'Already on server; selected existing RefMod.':'Uploaded and verified on server.');
   } catch(error) { refmodStatus(prefix,error.message); }
 }
-function initRefmods() {
-  for(const root of document.querySelectorAll('[data-refmod-prefix]')) {
-    const prefix=root.dataset.refmodPrefix;
-    root.innerHTML=`<p class="hint">Saved H3 reference mods live on the RunPod network volume. Upload once, then attach any combination. Disabled rows are bypassed.</p>${prefix==='pb'?'<label>Girl<select id="pb_refmod_girl"><option value="">Choose a girl…</option></select></label>':`<textarea id="${prefix}_refmods" class="hidden" aria-hidden="true">[]</textarea>`}<div class="h3LoraSource"><label>Upload .safetensors from this PC<input class="h3RefmodFile" type="file" accept=".safetensors"></label><button type="button" class="h3RefmodUpload">Upload RefMod</button></div><div class="h3LoraPicker"><label>Server RefMod<select class="h3RefmodLibrary"><option value="">Loading…</option></select></label><label>Strength<input class="h3RefmodStrength" type="number" min="0" max="1" step="0.05" value="1"></label><label>Copies<input class="h3RefmodCopies" type="number" min="1" max="10" step="1" value="1"></label><button type="button" class="h3RefmodAdd">${prefix==='pb'?'Attach to girl':'Add to workflow'}</button><button type="button" class="h3RefmodRefresh">Refresh</button></div><div class="h3RefmodRows h3LoraActive"></div><p class="trimMeta h3RefmodStatus">Loading server library…</p>`;
+function refmodMountPanel(prefix) {
+    const root=refmodRoot(prefix);if(!root)return;
+    root.innerHTML=`<p class="hint">Saved H3 reference mods live on the RunPod network volume. Upload once, then attach any combination. Disabled rows are bypassed.</p>${prefix==='pb'?'':`<textarea id="${prefix}_refmods" class="hidden" aria-hidden="true">[]</textarea>`}<div class="h3LoraSource"><label>Upload .safetensors from this PC<input class="h3RefmodFile" type="file" accept=".safetensors"></label><button type="button" class="h3RefmodUpload">Upload RefMod</button></div><div class="h3LoraPicker"><label>Server RefMod<select class="h3RefmodLibrary"><option value="">Loading…</option></select></label><label>Strength<input class="h3RefmodStrength" type="number" min="0" max="1" step="0.05" value="1"></label><label>Copies<input class="h3RefmodCopies" type="number" min="1" max="10" step="1" value="1"></label><button type="button" class="h3RefmodAdd">${prefix==='pb'?'Attach to girl':'Add to workflow'}</button><button type="button" class="h3RefmodRefresh">Refresh</button></div><div class="h3RefmodRows h3LoraActive"></div><p class="trimMeta h3RefmodStatus">${H3_REFMODS.items.length} RefMods on the H3 volume</p>`;
     root.querySelector('.h3RefmodUpload').addEventListener('click',()=>void refmodUpload(prefix));
     root.querySelector('.h3RefmodAdd').addEventListener('click',()=>void refmodAdd(prefix));
     root.querySelector('.h3RefmodRefresh').addEventListener('click',()=>void loadRefmods());
     root.querySelector('.h3RefmodRows').addEventListener('click',event=>{const button=event.target.closest('[data-refmod-remove]');if(!button)return;const rows=refmodRows(prefix).slice();rows.splice(Number(button.dataset.refmodRemove),1);void refmodPersist(prefix,rows).catch(error=>refmodStatus(prefix,error.message));});
     root.querySelector('.h3RefmodRows').addEventListener('change',event=>{const field=event.target.dataset.refmodField;if(!field)return;const index=Number(event.target.closest('[data-refmod-index]').dataset.refmodIndex),rows=refmodRows(prefix).map(row=>({...row}));if(!rows[index])return;const value=field==='enabled'?event.target.checked:field==='description'?event.target.value:Number(event.target.value);if(field==='strength'&&(!Number.isFinite(value)||value<0||value>1))return event.target.reportValidity();if(field==='copies'&&(!Number.isInteger(value)||value<1||value>10))return event.target.reportValidity();rows[index][field]=value;void refmodPersist(prefix,rows).catch(error=>refmodStatus(prefix,error.message));});
-  }
-  document.getElementById('pb_refmod_girl')?.addEventListener('change',()=>refmodPaintRows('pb'));
-  refmodPaintRows('h3');refmodPaintRows('samimate_h3');void loadRefmods();
+    refmodPaintLibrary();refmodPaintRows(prefix);
+}
+function initRefmods() {
+  for(const prefix of ['h3','samimate_h3'])refmodMountPanel(prefix);
+  void loadRefmods();
 }
 initRefmods();

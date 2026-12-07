@@ -539,6 +539,15 @@ body.logsHidden .logHeader{height:38px}
 #promptbook .pbMoveRow input,#promptbook .pbMoveRow select,#promptbook .pbMoveRow button{flex:1;min-width:0;background:#07111e;color:#eceef2;border:1px solid #334b66}
 #promptbook .pbMoveRow button{flex:0 0 auto;padding:2px 8px;cursor:pointer}
 #promptbook .pbLookMove{margin-top:6px;background:transparent;border:1px solid #334b66;color:#9aa3ad;padding:2px 8px;cursor:pointer}
+#promptbook .pbLookRefmods{margin-top:12px;padding-top:10px;border-top:1px solid #334b66}
+#promptbook .pbLookRefmods summary{cursor:pointer;color:#dce9fb;font-weight:650;margin-bottom:8px}
+#promptbook .pbLookRefmods .h3LoraPanel{padding:0;border:0;background:none}
+#promptbook .pbLookRefmods .h3LoraSource,#promptbook .pbLookRefmods .h3LoraPicker{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+#promptbook .pbLookRefmods .h3LoraSource label,#promptbook .pbLookRefmods .h3LoraPicker label:first-child{grid-column:1/-1}
+#promptbook .pbLookRefmods input,#promptbook .pbLookRefmods select,#promptbook .pbLookRefmods button{min-width:0;width:100%;box-sizing:border-box}
+#promptbook .pbLookRefmods .h3RefmodRow{display:flex;flex-direction:column;align-items:stretch;gap:5px;min-width:0}
+#promptbook .pbLookRefmods .h3RefmodRow span,#promptbook .pbLookRefmods .h3RefmodRow small{min-width:0;overflow-wrap:anywhere}
+#promptbook .pbLookRefmods .h3RefmodRow input[type=text]{min-width:0}
 @media(max-width:900px){#promptbook .pbVideoLayout.open{grid-template-columns:minmax(0,1fr)}}
 #promptbook .videoTools{margin-top:12px}
 #promptbook .trimVideoPreview{max-height:280px;width:100%;background:#000}

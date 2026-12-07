@@ -104,6 +104,19 @@ def active_rows(assignments: dict[str, Any], subject: str, subject_b: str = "") 
     return active
 
 
+def resolve_subject_assignments(assignments: dict[str, Any], *subjects: dict[str, Any] | None) -> dict[str, Any]:
+    """Let all looks of a Prompt Book girl share her saved RefMods."""
+    resolved = dict(assignments)
+    for subject in subjects:
+        if not subject:
+            continue
+        look_id = str(subject.get("id") or "")
+        person_id = str(subject.get("person_id") or "")
+        if look_id and person_id and look_id not in resolved and person_id in assignments:
+            resolved[look_id] = assignments[person_id]
+    return resolved
+
+
 def prompt_with_refmods(prompt: str, assignments: dict[str, Any], subject: str, subject_b: str = "") -> str:
     result = prompt
     definitions = []
