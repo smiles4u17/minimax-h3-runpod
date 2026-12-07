@@ -45,6 +45,16 @@ class RefModTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not on the server'):
             refmods.clean_rows([{'name': 'missing.safetensors'}], {name})
 
+    def test_person_folder_assignment_applies_to_each_look(self):
+        rows = [{'name': 'Teals2.safetensors', 'strength': 1, 'enabled': True}]
+        assignments = {'teals-folder': rows}
+        resolved = refmods.resolve_subject_assignments(assignments,
+            {'id': 'teals-first', 'person_id': 'teals-folder'},
+            {'id': 'teals-second', 'person_id': 'teals-folder'})
+        self.assertEqual(refmods.active_rows(resolved, 'teals-first'), rows)
+        self.assertEqual(refmods.active_rows(resolved, 'teals-second'), rows)
+        self.assertNotIn('teals-first', assignments)
+
 
 if __name__ == '__main__':
     unittest.main()

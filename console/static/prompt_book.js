@@ -297,6 +297,8 @@ function pbRenderLookPanel() {
     button.innerHTML = `${image}<div class="pbSpanBody"><div class="pbSpanLabel">${pbEsc(row.label)}${row.pair ? ' · pair' : ''}</div><div class="pbSpanAction">${pbEsc(detail)}</div><span class="pbLookMove" data-move-look="${pbEsc(row.id)}">Move</span></div>`;
     panel.appendChild(button);
   }
+  panel.insertAdjacentHTML('beforeend', '<details class="pbLookRefmods" open><summary>RefMods for this girl</summary><div class="h3LoraPanel" data-refmod-prefix="pb"></div></details>');
+  if (typeof refmodMountPanel === 'function') refmodMountPanel('pb');
 }
 
 function pbOpenPerson(key) {

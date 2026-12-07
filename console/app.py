@@ -24,7 +24,7 @@ import refmod_library as refmods
 from grok_enhancer import INSTRUCTIONS as GROK_DEFAULT_SYSTEM_PROMPT
 from runpod_monitor import endpoint_worker_logs, list_endpoint_workers, pod_logs, worker_logs, safe_id as runpod_safe_id, redact as redact_log
 
-APP_VERSION = "web-v16.48-refmods"
+APP_VERSION = "web-v16.49-girl-refmods"
 H3_SAMPLING = json.loads((Path(__file__).parent / 'h3_sampling.json').read_text(encoding='utf-8'))
 H3_SAMPLERS = set(H3_SAMPLING['samplers'])
 H3_SCHEDULERS = {"simple", "beta", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "linear_quadratic", "kl_optimal"}
@@ -5209,6 +5209,10 @@ def prompt_book_prompt(
     helper = configured_s3_helper(h3_storage_settings(settings()))
     assignments = refmod_json(helper, refmods.ASSIGNMENTS_KEY) if helper else {}
     selected_b = subject_b if as_bool(threesome, False) else ""
+    if assignments:
+        catalog = prompt_book_h3.slim_catalog(prompt_book_h3.book_json("/api/catalog", timeout=120))
+        cards = {str(row.get("id") or ""): row for row in catalog.get("subjects") or []}
+        assignments = refmods.resolve_subject_assignments(assignments, cards.get(subject), cards.get(selected_b))
     prompt = refmods.prompt_with_refmods(baked.get("prompt") or "", assignments, subject, selected_b)
     return {"prompt": prompt, "duration": baked.get("duration") or "", "width": baked.get("width") or 0, "height": baked.get("height") or 0}
 

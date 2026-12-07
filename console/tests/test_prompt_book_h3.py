@@ -27,6 +27,19 @@ class PromptBookH3Tests(unittest.TestCase):
         self.assertIn('Replace <Subject 3> with <Teals2>.', request['prompt'])
         self.assertNotIn('<Subject 1>', request['prompt'])
 
+    def test_person_folder_refmod_applies_to_selected_look(self):
+        catalog = self.catalog()
+        catalog['subjects'][0]['person_id'] = 'ada-folder'
+        name = 'b' * 64 + '__Blonde1.safetensors'
+        rows = [{'name': name, 'label': 'Blonde1', 'description': 'Blonde actress.',
+                 'strength': 1, 'copies': 1, 'enabled': True}]
+        request, _ = prompt_book_h3.build_prompt_book_h3_request(
+            {'workflow_id': 'ours', 'subject_id': 'ada', 'video_id': 'clip',
+             'refmod_assignments': {'ada-folder': rows}}, catalog=catalog,
+            baked={'prompt': 'subject_definitions:\n<Subject 1> appears in the shot.'})
+        self.assertEqual(request['refmods'], rows)
+        self.assertIn('"Blonde1": Blonde actress.', request['prompt'])
+
     def test_basic_second_pass_controls_reach_worker_request(self):
         request, _ = prompt_book_h3.build_prompt_book_h3_request(
             {'workflow_id': 'ours', 'subject_id': 'ada', 'video_id': 'clip',

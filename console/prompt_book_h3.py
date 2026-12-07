@@ -629,6 +629,7 @@ def build_prompt_book_h3_request(
     assignments = data.get("refmod_assignments") or {}
     if not isinstance(assignments, dict):
         raise ValueError("Prompt Book RefMod assignments must be an object")
+    assignments = refmods.resolve_subject_assignments(assignments, subject, subject_b)
     selected_refmods = refmods.active_rows(assignments, subject_id, subject_b_id)
     prompt = refmods.prompt_with_refmods(prompt, assignments, subject_id, subject_b_id)
     slots = (photos + ["", "", "", ""])[:4]
