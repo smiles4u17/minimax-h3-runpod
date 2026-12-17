@@ -167,3 +167,11 @@ FROM models AS final
 # this lightweight stage last makes a plain cloud build produce the runtime
 # image, while `docker build --target final` still creates the baked image.
 FROM runtime-only AS cloud
+
+# SAM3 runs only in a child process. Keep its Python packages off ComfyUI's path.
+RUN python3.12 -m pip install --no-cache-dir --target /opt/sam3 --no-deps \
+      'setuptools==80.9.0' 'timm==1.0.22' 'ftfy==6.1.1' 'iopath==0.1.10' \
+      portalocker wcwidth pycocotools opencv-python-headless \
+      'https://github.com/facebookresearch/sam3/archive/2814fa619404a722d03e9a012e083e4f293a4e53.tar.gz' \
+    && PYTHONPATH=/opt/sam3 python3.12 -c 'import cv2; from sam3.model_builder import build_sam3_video_predictor'
+COPY sam3_track.py /opt/minimax-h3/

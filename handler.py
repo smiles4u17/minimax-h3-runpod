@@ -1165,6 +1165,30 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         monitor.stage('worker_received')
         monitor.start_watchdog()
         _ensure_comfy_ready()
+        if payload.get('action') == 'sam3_track':
+            import tempfile
+            label = str(payload.get("subject") or "").strip()
+            if not 1 <= len(label) <= 256:
+                raise InputError("SAM3 requires a subject of 1 to 256 characters")
+            checkpoint = VOLUME_ROOT / "models/sam3/sam3.pt"
+            if checkpoint.stat().st_size != 3450062241:
+                raise InputError("SAM3 checkpoint size mismatch")
+            monitor.stage("sam3_preparing")
+            requests.post(COMFY_URL + "/free", json={"unload_models": True, "free_memory": True}, timeout=15).raise_for_status()
+            source = INPUT_DIR / _materialize_asset(payload.get("source"), "sam3_source.mp4")
+            try:
+                with tempfile.TemporaryDirectory() as temp:
+                    mask = Path(temp) / "subject_mask.mp4"
+                    monitor.stage("sam3_tracking")
+                    subprocess.run([sys.executable, str(Path(__file__).with_name("sam3_track.py")),
+                                    str(checkpoint), str(source), str(mask)], input=label, text=True,
+                                   env=dict(os.environ, PYTHONPATH="/opt/sam3"), check=True, timeout=max_seconds)
+                    monitor.stage("sam3_exporting")
+                    file = _deliver(mask, {}, job["id"], 0)
+                    monitor.stage("completed", files=[{"filename": mask.name, "size": file["size"]}])
+                    return {"sam3_mask": file, "backend": "sam3_video", "refresh_worker": worker_refresh_due()}
+            finally:
+                source.unlink(missing_ok=True)
         if payload.get('action') == 'attention_check':
             monitor.stage('attention_address_check')
             checked = requests.post(COMFY_URL + '/h3/attention-check', json={'mode': payload.get('attention_check_mode', 'address')}, timeout=120)
