@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 import requests
 import runpod
 from h3_workflow_options import reference_frame_cap, runtime_options, SOL_VAES
-from telemetry import JobTelemetry, is_oom, runtime_inventory
+from telemetry import JobTelemetry, is_oom, runtime_inventory, redact
 from output_naming import copy_flat_output
 from h3_attention_profiles import apply_profile as apply_attention_profile, validate_attention
 from h3_acceleration import recipe as acceleration_recipe
@@ -1162,7 +1162,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
     try:
         max_seconds, idle_seconds = runtime_limits(payload)
         monitor = JobTelemetry(job, VOLUME_ROOT, COMFY_URL, max_seconds, idle_seconds)
-        monitor.stage('worker_received')
+        monitor.stage('sam3_received' if payload.get('action') == 'sam3_track' else 'worker_received')
         monitor.start_watchdog()
         _ensure_comfy_ready()
         if payload.get('action') == 'sam3_track':
@@ -1180,10 +1180,19 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
                 with tempfile.TemporaryDirectory() as temp:
                     mask = Path(temp) / "subject_mask.mp4"
                     monitor.stage("sam3_tracking")
-                    subprocess.run([sys.executable, str(Path(__file__).with_name("sam3_track.py")),
-                                    str(checkpoint), str(source), str(mask)], input=label, text=True,
-                                   env=dict(os.environ, PYTHONPATH="/opt/sam3"), check=True, timeout=max_seconds)
-                    monitor.stage("sam3_exporting")
+                    result = subprocess.run(
+                        [sys.executable, str(Path(__file__).with_name("sam3_track.py")),
+                         str(checkpoint), str(source), str(mask)], input=label, text=True,
+                        stderr=subprocess.PIPE, errors="replace", timeout=max_seconds,
+                        env=dict(os.environ, PYTHONPATH="/opt/sam3"))
+                    if result.returncode:
+                        lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+                        detail = redact(lines[-1][-600:]) if lines else "No diagnostic output"
+                        if "SAM3_NO_MATCH:" in detail or "SAM3 propagation incomplete" in detail:
+                            raise InputError(detail)
+                        raise RuntimeError(f"SAM3 tracking exited {result.returncode}: {detail}")
+                    # A late asynchronous exporting progress packet can replace
+                    # the terminal result. Publish only the durable completion.
                     file = _deliver(mask, {}, job["id"], 0)
                     monitor.stage("completed", files=[{"filename": mask.name, "size": file["size"]}])
                     return {"sam3_mask": file, "backend": "sam3_video", "refresh_worker": worker_refresh_due()}

@@ -20,6 +20,16 @@ class TelemetryTests(unittest.TestCase):
         self.clock.stop()
         self.temp.cleanup()
 
+    def test_tracking_updates_are_durable_without_async_status_race(self):
+        monitor = JobTelemetry({'id': 'tracking-job'}, self.temp.name, 'http://localhost:8188', 120, 30)
+        sdk = mock.Mock()
+        with mock.patch.dict(sys.modules, {'runpod': sdk}):
+            for i, stage in enumerate(['sam3_received', 'sam3_preparing', 'sam3_tracking', 'completed']):
+                self.now.return_value = 10 * (i + 1)
+                monitor.stage(stage)
+                self.assertEqual(json.loads(monitor.path.read_text())['stage'], stage)
+        sdk.serverless.progress_update.assert_not_called()
+
     def test_node_timings_keep_started_at_and_separate_two_sampler_nodes(self):
         started = self.m.state['started_at']
         self.m.node_names = {'1': 'SamplerCustomAdvanced', '2': 'SamplerCustomAdvanced'}

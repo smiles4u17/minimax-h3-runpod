@@ -38,8 +38,10 @@ def track(checkpoint, source, target, label):
                 detected |= bool(frame.any())
                 encoder.stdin.write((frame*255).tobytes())
                 indices.add(index)
-            if len(indices) != n or not detected:
-                raise ValueError("No target found or SAM3 propagation incomplete")
+            if len(indices) != n:
+                raise ValueError(f"SAM3 propagation incomplete: received {len(indices)} of {n} frames")
+            if not detected:
+                raise ValueError(f"SAM3_NO_MATCH: No target detected in {n} frames. Try a broader label or a different trim.")
         if encoder.returncode:
             raise RuntimeError("SAM3 mask encoding failed")
     finally:

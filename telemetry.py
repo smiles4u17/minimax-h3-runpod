@@ -201,7 +201,7 @@ class JobTelemetry:
         # SDK progress_update sends IN_PROGRESS asynchronously. A final progress
         # packet can arrive after the real result and overwrite terminal status.
         # Keep terminal snapshots on disk/stdout; let the SDK final result own status.
-        if terminal:
+        if terminal or str(compact.get("stage", "")).startswith("sam3_"):
             return
         # RunPod displays this in its status response and Console job view.
         try:
