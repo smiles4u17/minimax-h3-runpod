@@ -175,3 +175,13 @@ RUN python3.12 -m pip install --no-cache-dir --target /opt/sam3 --no-deps \
       'https://github.com/facebookresearch/sam3/archive/2814fa619404a722d03e9a012e083e4f293a4e53.tar.gz' \
     && PYTHONPATH=/opt/sam3 python3.12 -c 'import cv2; from sam3.model_builder import build_sam3_video_predictor'
 COPY sam3_track.py /opt/minimax-h3/
+
+# H3 Extend reads the encoded source to match the continuation's opening tone.
+ARG LOKKEN_REF=6e9ba890b4ffdd9f378652bd608559c918de8d6e
+RUN set -eu; \
+    dest=/comfyui/custom_nodes/lokken-videotools; \
+    git init "$dest"; \
+    git -C "$dest" fetch --depth 1 https://github.com/LordLocksley/ComfyUI-Lokken-VideoTools.git "$LOKKEN_REF"; \
+    git -C "$dest" checkout --detach FETCH_HEAD; \
+    grep -q '"tone_reference"' "$dest/post_processing.py"; \
+    python3.12 -m py_compile "$dest/__init__.py" "$dest/post_processing.py"
