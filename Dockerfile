@@ -185,3 +185,7 @@ RUN set -eu; \
     git -C "$dest" checkout --detach FETCH_HEAD; \
     grep -q '"tone_reference"' "$dest/post_processing.py"; \
     python3.12 -m py_compile "$dest/__init__.py" "$dest/post_processing.py"
+
+# ConcatenateVideo flattens nested video lists before SaveVideo runs.
+RUN python3.12 /opt/minimax-h3/scripts/patch_lokken_lifetime.py /comfyui/custom_nodes/lokken-videotools/post_processing.py \
+    && python3.12 -m py_compile /comfyui/custom_nodes/lokken-videotools/post_processing.py
