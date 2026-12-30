@@ -319,6 +319,26 @@ def _model_name(payload: dict[str, Any], key: str, folder: str, fallback: str, *
     return name
 
 
+def _lora_strength(value: Any) -> float:
+    try:
+        strength = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InputError("LoRA strength must be a finite number") from exc
+    if not math.isfinite(strength):
+        raise InputError("LoRA strength must be a finite number")
+    return strength
+
+
+def _strength_input(workflow, loader_id, strength, widget_limit):
+    # ComfyUI limits literal widget values. A linked FLOAT carries the full
+    # numeric strength. Only serialize an already validated float as a constant.
+    if abs(strength) <= widget_limit:
+        return strength
+    node_id = f"strength_{loader_id}"
+    workflow[node_id] = {"class_type": "ComfyMathExpression", "inputs": {"expression": repr(strength)}}
+    return [node_id, 0]
+
+
 def _apply_loras(
     workflow: dict[str, Any],
     loras: list[dict[str, Any]],
@@ -329,12 +349,10 @@ def _apply_loras(
         if not isinstance(item, dict) or "name" not in item:
             raise InputError("Each LoRA must contain name and may contain strength.")
         name = _normalize_lora_name(str(item["name"]))
-        strength = float(item.get("strength", 1.0))
-        if not 0 <= strength <= 2:
-            raise InputError("LoRA strength must be between 0 and 2.")
+        strength = _lora_strength(item.get("strength", 1.0))
         node_id = str(9100 + index)
         workflow[node_id] = {
-            "inputs": {"model": previous, "lora_name": name, "strength_model": strength},
+            "inputs": {"model": previous, "lora_name": name, "strength_model": _strength_input(workflow, node_id, strength, 100)},
             "class_type": "LoraLoaderModelOnly",
             "_meta": {"title": f"API LoRA {index + 1}"},
         }
@@ -358,10 +376,7 @@ def _apply_power_loras(workflow: dict[str, Any], payload: dict[str, Any], model:
         if not isinstance(item, dict) or "name" not in item:
             raise InputError("Each Power LoRA needs a name and strength")
         name = _normalize_lora_name(str(item["name"]))
-        strength = float(item.get("strength", 1.0))
-        minimum = -2 if Path(name).name.lower().startswith("motion_booster") else 0
-        if not minimum <= strength <= 2 or not math.isfinite(strength):
-            raise InputError(f"Power LoRA strength for {name} must be between {minimum} and 2")
+        strength = _lora_strength(item.get("strength", 1.0))
         if not _model_exists("loras", name):
             raise InputError(f"Power LoRA is not installed in models/loras: {name}")
         entries.append({"name": name, "strength": strength})
@@ -547,9 +562,7 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     turbo_family = "none"
     if turbo_enabled:
         turbo_name = _normalize_lora_name(str(payload.get("turbo_lora") or "H3/minimax_h3_turbo_v4_step600_ema.safetensors"))
-        turbo_strength = float(payload.get("turbo_strength", 1.0))
-        if not 0 <= turbo_strength <= 2:
-            raise InputError("turbo_strength must be between 0 and 2")
+        turbo_strength = _lora_strength(payload.get("turbo_strength", 1.0))
         if not _model_exists("loras", turbo_name):
             raise InputError(f"Turbo LoRA is not installed in models/loras: {turbo_name}")
         lightx = "_comfyui_" in turbo_name.lower() and "minimax_h3_" in turbo_name.lower()
@@ -567,12 +580,12 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
             if sampler == "h3_turbo":
                 raise InputError("Choose Euler or another regular sampler for the LightX2V LoRA")
             workflow["152"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
-                "model": model, "lora_name": turbo_name, "strength_model": turbo_strength}}
+                "model": model, "lora_name": turbo_name, "strength_model": _strength_input(workflow, "152", turbo_strength, 100)}}
             workflow["9162"] = {"class_type": "MiniMaxH3SigmaShift", "inputs": {
                 "model": ["152", 0], "shift_video": 12.0 if is_ref or "_768p_" not in turbo_name else 6.0, "shift_audio": 3.0}}
             model = ["9162", 0]
         else:
-            workflow["152"]["inputs"].update(model=model, lora_name=turbo_name, strength=turbo_strength)
+            workflow["152"]["inputs"].update(model=model, lora_name=turbo_name, strength=_strength_input(workflow, "152", turbo_strength, 10))
             model = ["152", 0]
     else:
         workflow.pop("152", None)

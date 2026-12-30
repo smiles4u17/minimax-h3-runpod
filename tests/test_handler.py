@@ -351,6 +351,23 @@ class WorkflowTests(unittest.TestCase):
                     "lora": "H3/motion_booster_v2_mlp_e995_r8.safetensors", "strength": -1.0})
                 self.assertEqual(metadata["power_loras"], payload["power_loras"])
 
+    def test_unbounded_finite_lora_strengths(self):
+        name = "H3/MMH3-RealismSlider-V1.safetensors"
+        with mock.patch.object(handler, "_model_exists", return_value=True):
+            for value in (3.0, -4.125, 0, 9.75, 101.5):
+                rows = [{"name": name, "strength": value}]
+                graph = {}
+                handler._apply_loras(graph, rows)
+                handler._apply_power_loras(graph, {"power_loras": rows}, ["9100", 0])
+                self.assertEqual(graph["9171"]["inputs"]["lora_1"]["strength"], value)
+                main = graph["9100"]["inputs"]["strength_model"]
+                if isinstance(main, list):
+                    main = float(graph[main[0]]["inputs"]["expression"])
+                self.assertEqual(main, value)
+            for bad in ("nan", "inf", "-inf", "abc", None):
+                with self.assertRaises(handler.InputError):
+                    handler._lora_strength(bad)
+
     def test_power_stack_balanced_mode_uses_measured_factor(self) -> None:
         response = mock.Mock()
         response.json.return_value = {"results": {"H3/patch.safetensors": {"factor": 0.4, "note": ""}}}
