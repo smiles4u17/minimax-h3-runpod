@@ -119,6 +119,8 @@ RUN python3.12 -m pip install --no-cache-dir \
 COPY handler.py telemetry.py output_naming.py workflow_variants.py h3_workflow_options.py h3_attention_profiles.py h3_acceleration.py h3_sampling.json start.sh extra_model_paths.yaml /opt/minimax-h3/
 COPY scripts /opt/minimax-h3/scripts
 COPY scripts/h3_quant_safety.py /comfyui/custom_nodes/ComfyUI-KJNodes/nodes/h3_quant_safety.py
+RUN python3.12 /opt/minimax-h3/scripts/patch_model_eviction.py /comfyui/comfy/model_management.py
+RUN python3.12 /opt/minimax-h3/scripts/check_model_eviction.py /comfyui/comfy/model_management.py
 RUN python3.12 /opt/minimax-h3/scripts/patch_sage_addresses.py
 COPY workflows /opt/minimax-h3/workflows
 COPY custom_nodes/samimate_h3 /comfyui/custom_nodes/samimate_h3
