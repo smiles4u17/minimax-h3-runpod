@@ -10,9 +10,11 @@ SLA_ADAPTER = 'minimax_h3_fl2v_turbo_4step_v0.1_768p_sla_comfyui_bf16.safetensor
 SLA_MODEL = 'minimax_h3_fl2va_pruned_int8_convrot.safetensors'
 PROFILES = {
     'custom': {'label': 'Custom attention settings', 'attention': None, 'evidence': 'User configuration'},
-    'auto': {'label': 'Auto · Sage + H3 Sol / native', 'attention': 'auto',
-             'evidence': 'Uses Sage followed by MiniMax H3 Sol attention when Sage is available; otherwise native'},
-    'sage': {'label': 'Sage + H3 Sol attention', 'attention': 'sage',
+    'auto': {'label': 'Auto · Sage + Spark-Attn / native', 'attention': 'auto',
+             'evidence': 'Spark on eligible blocks, Sage for dense calls. Auto uses native if unavailable.'},
+    'spark': {'label': 'Sage + Spark-Attn', 'attention': 'spark-attn',
+              'evidence': 'ComfyUI Model Sparse Attention with Sage as the dense fallback.'},
+    'sage': {'label': 'Sage + H3 Sol (legacy)', 'attention': 'sage',
              'evidence': 'SM89 and SM120 builds; GPU validation recorded separately'},
     'sol': {'label': 'Sol-Attn · training-free candidate', 'attention': 'sol-attn',
             'evidence': 'Native Comfy kernel; benchmark against dense for this workload'},
@@ -43,12 +45,12 @@ def apply_profile(data):
 
 def validate_attention(data, capability=None, sparse_available=None):
     mode = str(data.get('attention') or 'auto')
-    if mode not in {'sol-attn', 'sla', 'vsa'}:
+    if mode not in {'spark-attn', 'sol-attn', 'sla', 'vsa'}:
         return
     if capability is not None and tuple(capability) not in {(8, 9), (12, 0)}:
         raise ValueError('Sparse attention has not been validated for this worker architecture')
     if sparse_available is False:
-        raise ValueError('This worker has no compiled Sol/SLA/VSA kernel; choose Auto or Sage')
+        raise ValueError('This worker has no compiled Spark/Sol/SLA/VSA kernel; choose Auto or Sage')
     if mode == 'vsa':
         raise ValueError(PROFILES['vsa']['evidence'])
     # Generic top-k attention is independent of the paired distilled recipe.
@@ -67,5 +69,5 @@ def validate_attention(data, capability=None, sparse_available=None):
 def catalog():
     return {'cards': CARDS, 'profiles': PROFILES,
             'sources': ['https://docs.comfy.org/tutorials/video/minimax/minimax-h3',
-                        'https://github.com/Comfy-Org/ComfyUI/blob/1f641fd9337f0ec4d635a28415a8d25a8d15f753/comfy_extras/nodes_sparse_attention.py'],
+                        'https://github.com/Comfy-Org/ComfyUI/blob/908b255d84823bcd8449ce149bdd1ef3706a6490/comfy_extras/nodes_sparse_attention.py'],
             'note': 'Card choice previews compatibility. The allocated worker selects the actual backend and encoder.'}

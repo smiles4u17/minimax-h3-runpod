@@ -246,7 +246,7 @@
         <label class="h3Switch"><input id="h3_context_freenoise" type="checkbox" checked> FreeNoise</label>
         <label class="h3Switch" title="Assign combined conditioning regions to individual windows."><input id="h3_context_split_conds" type="checkbox"> Split conditioning by window</label>
       </div>
-    <label title="Auto chains memory efficient Sage then MiniMax H3 Sol attention when available. PDD uses dense attention.">Attention patch<select id="h3_attention"><option value="auto">Auto (Sage + H3 Sol → native)</option><option value="sage">Sage + H3 Sol</option><option value="native">Native (no patch)</option><option value="sol-attn">Sol-Attn (training-free, experimental)</option><option value="sla">SLA (top-k sparse)</option><option value="vsa" disabled>VSA (requires trained gate weights; unavailable)</option></select></label>
+    <label title="Auto uses Spark-Attn with Sage for dense blocks when available. PDD uses dense attention.">Attention patch<select id="h3_attention"><option value="auto">Auto (Sage + Spark-Attn → native)</option><option value="spark-attn">Sage + Spark-Attn</option><option value="sage">Sage + H3 Sol (legacy)</option><option value="native">Native (no patch)</option><option value="sol-attn">Sol-Attn (training-free, experimental)</option><option value="sla">SLA (top-k sparse)</option><option value="vsa" disabled>VSA (requires trained gate weights; unavailable)</option></select></label>
     <details><summary>Sparse attention controls</summary>
       <p class="hint">Opt-in acceleration for long sequences. Short sequences and unsupported GPUs stay dense. SLA top-k attention supports FL2V and Ref2V; quality depends on checkpoint and sparsity. The four-step FL2V preset uses its matching LoRA. VSA is unavailable with the current 10Eros checkpoints because they have no trained VSA gate tensors. </p>
       <div class="fields"><label>Key blocks kept (%)<input id="h3_sparse_keep_percent" type="number" min="0.5" max="95" step="0.5" value="10"></label><label>Sol-Attn threshold<input id="h3_sparse_tau" type="number" min="0" max="4" step="0.05" value="1.3"></label><label>Sparse start (0-1)<input id="h3_sparse_start_percent" type="number" min="0" max="1" step="0.05" value="0.2"></label><label>Sparse end (0-1)<input id="h3_sparse_end_percent" type="number" min="0" max="1" step="0.05" value="1"></label></div>
@@ -587,7 +587,7 @@
           <div class="fields">
             <label class="h3Switch"><input id="pb_seed_random" type="checkbox" role="switch" checked> Random seed each run</label>
             <label>Seed<input id="pb_seed" type="number" min="0" max="9007199254740991" step="1" value="123456789"></label>
-            <label>Attention<select id="pb_attention"><option value="auto" selected>Auto (Sage + H3 Sol → native)</option><option value="sol-attn">Sol-Attn</option><option value="sage">Sage + H3 Sol</option><option value="native">Native</option></select></label>
+            <label>Attention<select id="pb_attention"><option value="auto" selected>Auto (Sage + Spark-Attn → native)</option><option value="spark-attn">Sage + Spark-Attn</option><option value="sol-attn">Sol-Attn</option><option value="sage">Sage + H3 Sol (legacy)</option><option value="native">Native</option></select></label>
           </div>
         </div>
       </details>
@@ -672,10 +672,10 @@
 <script src="/static/h3_refmods.js?v=3"></script>
 <script src="/static/app.js?v=16.48"></script>
 <script src="/static/prompt_book.js?v=16.49"></script>
-<script src="/static/h3_attention_profiles.js?v=16.39"></script>
+<script src="/static/h3_attention_profiles.js?v=16.39-spark"></script>
 <script src="/static/dashboard.js?v=16.45"></script>
 <script src="/static/h3_job.js?v=16.01"></script>
-<script src="/static/h3_variants.js?v=16.46"></script>
+<script src="/static/h3_variants.js?v=16.46-spark"></script>
 <script src="/static/h3_media_sections.js?v=16.26"></script>
 <script src="/static/workspace.js?v=16.46"></script>
 <script src="/static/monitor_jobs.js?v=16.31"></script>

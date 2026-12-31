@@ -266,17 +266,19 @@ def _sage_available() -> bool:
 
 def _attention_mode(requested: str, capability: tuple[int, int] | None) -> str:
     configured = (requested or os.environ.get("ATTENTION_MODE", "auto")).lower()
-    if configured not in {"auto", "sage", "native", "sla", "sol-attn", "vsa"}:
-        raise InputError("attention must be auto, sage, native, sla, sol-attn, or vsa")
-    if configured == "sage":
+    if configured not in {"auto", "spark-attn", "sage", "native", "sla", "sol-attn", "vsa"}:
+        raise InputError("attention must be auto, spark-attn, sage, native, sla, sol-attn, or vsa")
+    if configured in {"sage", "spark-attn"}:
         if capability not in SAGE_CAPABILITIES:
             raise RuntimeError(f"SageAttention is not compiled for CUDA capability {capability}.")
         if not _sage_available():
             raise RuntimeError("SageAttention was requested but is not importable.")
-        return "sage"
+        return configured
     if configured in {"native", "sla", "sol-attn", "vsa"}:
         return configured
-    return "sage" if capability in SAGE_CAPABILITIES and _sage_available() else "native"
+    if capability in SAGE_CAPABILITIES and _sage_available() and _sparse_available():
+        return "spark-attn"
+    return "native"
 
 
 def _sparse_available():
@@ -617,11 +619,17 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
         if turbo_enabled or sampler != 'euler' or scheduler != 'simple' or steps != 8:
             raise InputError('PDD requires 8-step Euler/simple and separate Turbo disabled')
 
-    attention = _attention_mode(str(payload.get("attention") or ""), capability)
+    requested = str(payload.get("attention") or os.environ.get("ATTENTION_MODE", "auto")).lower()
+    pdd = _payload_bool(payload.get("pdd_enabled"))
+    if pdd and requested == "spark-attn":
+        raise InputError("PDD requires dense attention")
+    attention = _attention_mode(requested, capability)
+    if pdd and attention in {"sage", "spark-attn"}:
+        attention = "sage-dense"
     try:
         validate_attention({**payload, 'attention': attention, 'cache_enabled': False, 'model': effective_model,
                             'turbo_enabled': turbo_enabled, 'sampler': sampler, 'scheduler': scheduler, 'steps': steps},
-                           capability, _sparse_available() if attention in {'sol-attn', 'sla', 'vsa'} else None)
+                           capability, _sparse_available() if attention in {'spark-attn', 'sol-attn', 'sla', 'vsa'} else None)
     except (TypeError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if attention in {"native", "sla", "sol-attn", "vsa"}:
@@ -629,6 +637,8 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
     else:
         workflow["145"]["inputs"]["model"] = model
         model = ["145", 0]
+
+    if attention == "sage":
         workflow["9151"] = {"class_type": "MiniMaxH3MemoryEfficientSolAttentionPatch", "inputs": {
             "model": model, "enabled": True, "tau": float(payload.get("sparse_tau", 1.3)),
             "min_tokens": 4096, "strict": False, "thresh_type": "diag",
@@ -637,18 +647,23 @@ def _patch_common(workflow: dict[str, Any], spec: dict[str, Any], payload: dict[
             "_meta": {"title": "MiniMax H3 Memory Efficient Sol Attention after Sage"}}
         model = ["9151", 0]
 
-    if attention in {"sla", "sol-attn", "vsa"}:
+    if attention in {"spark-attn", "sla", "sol-attn", "vsa"}:
         if attention == "vsa" and not _payload_bool(payload.get("sparse_trained_weights")):
             raise InputError("VSA requires matching trained model weights; confirm sparse_trained_weights")
-        keep = float(payload.get("sparse_keep_percent", 10.0))
+        keep = float(payload.get("sparse_keep_percent", 20.0 if attention == "spark-attn" else 10.0))
         tau = float(payload.get("sparse_tau", 1.3))
-        start = float(payload.get("sparse_start_percent", 0.2))
+        start = float(payload.get("sparse_start_percent", 0.0 if attention == "spark-attn" else 0.2))
         end = float(payload.get("sparse_end_percent", 1.0))
+        if attention == "spark-attn":
+            # Auto ignores stale SLA/Sol settings. Explicit Spark exposes the sampling window.
+            if requested == "auto":
+                keep, start, end = 20.0, 0.0, 1.0
+            tau = 0.0
         if not (0.5 <= keep <= 95 and 0 <= tau <= 4 and 0 <= start <= end <= 1):
             raise InputError("Invalid sparse attention percentage, threshold, or sampling window")
         inputs = {"model": model, "selection": attention, "start_percent": start,
                   "end_percent": end, "dense_blocks": "", "min_tokens": 12288,
-                  "extra_tokens": 256, "sink_conditioning": "exact_kv_and_rows", "verbose": True}
+                  "extra_tokens": 0 if attention == "spark-attn" else 256, "sink_conditioning": "exact_kv_and_rows", "verbose": True}
         inputs["selection.tau" if attention == "sol-attn" else "selection.keep_percent"] = tau if attention == "sol-attn" else keep
         workflow["9160"] = {"class_type": "BlockSparseAttention", "inputs": inputs}
         model = ["9160", 0]

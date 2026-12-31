@@ -5504,10 +5504,10 @@ async def run_h3(data: dict[str, Any]):
         "turbo_enabled": turbo_enabled,
         "turbo_family": str(data.get("turbo_family") or "auto"),
     }
-    if payload["attention"] not in {"auto", "native", "sage", "sol-attn", "sla", "vsa"}:
+    if payload["attention"] not in {"auto", "native", "sage", "spark-attn", "sol-attn", "sla", "vsa"}:
         raise HTTPException(400, "Unsupported H3 attention mode")
-    for name, default in (("sparse_keep_percent", 10.0), ("sparse_tau", 1.3),
-                          ("sparse_start_percent", 0.2), ("sparse_end_percent", 1.0)):
+    for name, default in (("sparse_keep_percent", 20.0 if payload["attention"] == "spark-attn" else 10.0), ("sparse_tau", 1.3),
+                          ("sparse_start_percent", 0.0 if payload["attention"] == "spark-attn" else 0.2), ("sparse_end_percent", 1.0)):
         try:
             payload[name] = float(data.get(name, default))
         except (ValueError, TypeError) as e:
@@ -5529,22 +5529,22 @@ async def run_h3(data: dict[str, Any]):
             raise HTTPException(400, f"{modality} sigma shift must be between 0.01 and 100")
         payload[field] = value
     payload["sparse_trained_weights"] = as_bool(data.get("sparse_trained_weights"), False)
-    if payload["attention"] in {"sol-attn", "sla", "vsa"}:
+    if payload["attention"] in {"spark-attn", "sol-attn", "sla", "vsa"}:
         if payload["attention"] == "vsa" and not payload["sparse_trained_weights"]:
             raise HTTPException(400, "Select matching VSA trained weights and confirm the sparse weights control")
         if not (0.5 <= payload["sparse_keep_percent"] <= 95 and 0 <= payload["sparse_tau"] <= 4
                 and 0 <= payload["sparse_start_percent"] <= payload["sparse_end_percent"] <= 1):
             raise HTTPException(400, "Invalid sparse attention settings")
-    if payload["attention"] not in {"auto", "native", "sage", "sol-attn", "sla", "vsa"}:
+    if payload["attention"] not in {"auto", "native", "sage", "spark-attn", "sol-attn", "sla", "vsa"}:
         raise HTTPException(400, "Unsupported H3 attention mode")
-    for name, default in (("sparse_keep_percent", 10.0), ("sparse_tau", 1.3),
-                          ("sparse_start_percent", 0.2), ("sparse_end_percent", 1.0)):
+    for name, default in (("sparse_keep_percent", 20.0 if payload["attention"] == "spark-attn" else 10.0), ("sparse_tau", 1.3),
+                          ("sparse_start_percent", 0.0 if payload["attention"] == "spark-attn" else 0.2), ("sparse_end_percent", 1.0)):
         try:
             payload[name] = float(data.get(name, default))
         except (ValueError, TypeError) as e:
             raise HTTPException(400, f"Invalid {name}") from e
     payload["sparse_trained_weights"] = as_bool(data.get("sparse_trained_weights"), False)
-    if payload["attention"] in {"sol-attn", "sla", "vsa"}:
+    if payload["attention"] in {"spark-attn", "sol-attn", "sla", "vsa"}:
         if payload["attention"] == "vsa" and not payload["sparse_trained_weights"]:
             raise HTTPException(400, "Select matching VSA trained weights and confirm the sparse weights control")
         if not (0.5 <= payload["sparse_keep_percent"] <= 95 and 0 <= payload["sparse_tau"] <= 4

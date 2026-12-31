@@ -157,10 +157,17 @@
   sparse.remove();
   function syncRuntime(){
     const mode=val('h3_attention');
-    sparseFields.parentElement.classList.toggle('hidden',!['sol-attn','sla','vsa'].includes(mode));
+    sparseFields.parentElement.classList.toggle('hidden',!['spark-attn','sol-attn','sla','vsa'].includes(mode));
     for(const [id,show] of [['h3_sparse_keep_percent',mode!=='sol-attn'],['h3_sparse_tau',mode==='sol-attn'],['h3_sparse_trained_weights',mode==='vsa']])$(id).closest('label').classList.toggle('hidden',!show);
   }
-  $('h3_attention').addEventListener('change',()=>{syncRuntime();persistSettingsSoon()});
+  $('h3_attention').addEventListener('change',()=>{
+    if(val('h3_attention')==='spark-attn'){
+      $('h3_sparse_keep_percent').value='20';
+      $('h3_sparse_start_percent').value='0';
+      $('h3_sparse_end_percent').value='1';
+    }
+    syncRuntime();persistSettingsSoon();
+  });
   group(runtimeBody,'Delivery & Overrides',['h3_delivery','h3_filename_prefix','h3_advanced']);
   group(runtimeBody,'Time Limits',[]).id='h3_time_limit_fields';
   legacyRuntimeFields.remove();

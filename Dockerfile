@@ -9,7 +9,7 @@ ARG SAGEATTENTION_WHEEL_URL
 ARG SAGEATTENTION_WHEEL_SHA256
 ARG SAGEATTENTION_ADA_WHEEL_URL
 ARG SAGEATTENTION_ADA_WHEEL_SHA256
-ARG COMFYUI_REF=49b61c3cd044fb65acd97a960467a00414694146
+ARG COMFYUI_REF=908b255d84823bcd8449ce149bdd1ef3706a6490
 ARG KJNODES_REF=35e5956193769d18a13136cdedb73a36a05c73e6
 ARG TURBO_REF=55fee864dd7b2976b1c4ce3c3d5f7968f181409f
 ARG VHS_REF=4ee72c065db22c9d96c2427954dc69e7b908444b
@@ -33,7 +33,7 @@ from pathlib import Path
 import re
 p = Path('/opt/comfyui-runtime-constraints.txt')
 lines = p.read_text().splitlines()
-versions = {'comfy-aimdo': '0.6.0', 'comfy-kitchen': '0.2.40'}
+versions = {'comfy-aimdo': '0.6.2', 'comfy-kitchen': '0.2.45'}
 lines = [line for line in lines if not any(re.match(r'^' + name + r'\s*[=<>~!]', line) for name in versions)]
 p.write_text('\n'.join(lines + [f'{name}=={version}' for name, version in versions.items()]) + '\n')
 PY

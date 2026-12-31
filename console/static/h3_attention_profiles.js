@@ -20,7 +20,7 @@
     const id = selected(prefix), profile = catalog.profiles[id];
     const card = catalog.cards[value(prefix + '_attention_card')];
     const hint = document.getElementById(prefix + '_attention_profile_hint');
-    hint.textContent = [card ? card.label + ': ' + card.encoder + ' encoder; Auto chains Sage then MiniMax H3 Sol attention when available.' : catalog.note,
+    hint.textContent = [card ? card.label + ': ' + card.encoder + ' encoder; Auto uses Spark-Attn with Sage for dense blocks when available.' : catalog.note,
                         profile?.evidence || '',
                         prefix === 'pb' ? 'SLA preserves the selected model and sampler. VSA is unavailable until compatible weights are validated.' : ''].filter(Boolean).join(' ');
 

@@ -16,7 +16,7 @@ def recipe(data):
     task = 'r2v' if str(data.get('task', '')).startswith(('r2v', 'ref2v')) or data.get('workflow_variant') == 'ref2v_20260920' else 'fl2v'
     if mode == 'sla4' and task == 'r2v':
         raise ValueError('The installed SLA recipe is FL2V/T2V only; use PDD or Sol for Ref2V')
-    if str(data.get('attention') or '') in {'sla', 'vsa', 'sol-attn'} and mode == 'pdd8':
+    if str(data.get('attention') or '') in {'sla', 'vsa', 'sol-attn', 'spark-attn'} and mode == 'pdd8':
         raise ValueError('PDD requires dense attention; select Auto, Sage or Native')
     for item in data.get('loras') or []:
         if not isinstance(item, dict) or item.get('enabled') is False or not float(item.get('strength', 1)):

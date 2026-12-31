@@ -12,7 +12,7 @@ class VariantTests(unittest.TestCase):
                 graph, meta = self.build('ref2v_20260920', latent_upscale=True,
                                          rtx_upscale=True, cache_enabled=True, attention='auto')
                 self.assertFalse(meta['cache_enabled'])
-                self.assertEqual(meta['attention'], 'sage')
+                self.assertEqual(meta['attention'], 'spark-attn')
                 self.assertFalse(any(node['class_type'] == 'MiniMaxH3FirstBlockCache'
                                      for node in graph.values()))
                 self.assertEqual(graph['9304']['inputs']['samples'], ['125', 1])
@@ -20,8 +20,8 @@ class VariantTests(unittest.TestCase):
                 self.assertEqual(graph['121']['inputs']['samples'], ['9308', 0])
                 self.assertEqual(graph['122']['inputs']['samples'], ['9308', 0])
                 self.assertEqual(graph['9310']['inputs']['images'], ['122', 0])
-                self.assertEqual(graph['126']['inputs']['model'], ['9151', 0])
-                self.assertEqual(graph['9306']['inputs']['model'], ['9151', 0])
+                self.assertEqual(graph['126']['inputs']['model'], ['9160', 0])
+                self.assertEqual(graph['9306']['inputs']['model'], ['9160', 0])
 
     def test_legacy_workflows_skip_context_and_use_sol(self):
         for task in ('t2v', 'fl2v', 'r2v'):

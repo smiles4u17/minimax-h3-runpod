@@ -433,7 +433,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["119"]["inputs"]["vae_name"], "alternate_video_vae.safetensors")
         self.assertFalse(metadata["turbo_enabled"])
         self.assertFalse(metadata["cache_enabled"])
-        self.assertEqual(metadata["attention"], "sage")
+        self.assertEqual(metadata["attention"], "spark-attn")
+
+    def test_spark_and_legacy_routing(self):
+        payload = {"task": "t2v", "prompt": "robot", "sparse_keep_percent": 14}
+        for mode in ("auto", "spark-attn", "sage"):
+            graph, meta = handler.build_preset(dict(payload, attention=mode))
+            last = "9151" if mode == "sage" else "9160"
+            self.assertEqual(graph[last]["inputs"]["model"], ["145", 0])
+            self.assertEqual(graph["126"]["inputs"]["model"], [last, 0])
+            self.assertNotIn("9160" if mode == "sage" else "9151", graph)
+            if mode != "sage":
+                inputs = graph[last]["inputs"]
+                self.assertEqual(inputs["selection"], "spark-attn")
+                self.assertEqual(inputs["selection.keep_percent"], 20 if mode == "auto" else 14)
+                self.assertEqual(inputs["start_percent"], 0)
 
     def test_default_5090_path_uses_sage_without_cache(self) -> None:
         workflow, metadata = handler.build_preset({
@@ -443,10 +457,10 @@ class WorkflowTests(unittest.TestCase):
         })
         self.assertIn("145", workflow)
         self.assertNotIn("210", workflow)
-        self.assertNotIn("9160", workflow)
+        self.assertNotIn("9151", workflow)
         self.assertEqual(workflow["145"]["inputs"]["model"], ["152", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
-        self.assertEqual(metadata["attention"], "sage")
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9160", 0])
+        self.assertEqual(metadata["attention"], "spark-attn")
         self.assertFalse(metadata["cache_enabled"])
 
     def test_32gb_worker_chunks_h3_before_loras_attention_and_cache(self) -> None:
@@ -468,7 +482,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9140"]["inputs"]["block_prefetch"], "disable")
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["9140", 0])
         self.assertEqual(workflow["145"]["inputs"]["model"], ["9100", 0])
-        self.assertEqual(workflow["126"]["inputs"]["model"], ["9151", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9160", 0])
         self.assertNotIn("210", workflow)
         self.assertEqual(metadata["gpu_vram_gb"], 32.0)
         self.assertEqual(metadata["low_vram_profile"], "minimum_vram")
@@ -537,7 +551,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9100"]["inputs"]["model"], ["127", 0])
         self.assertEqual(workflow["9101"]["inputs"]["model"], ["9100", 0])
         self.assertEqual(workflow["145"]["inputs"]["model"], ["9101", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9160", 0])
         self.assertEqual(metadata["loras"], [
             {"name": "H3/first.safetensors", "strength": 0.7},
             {"name": "H3/second.safetensors", "strength": 1.0},
@@ -560,12 +574,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow["9150"]["inputs"]["sampler_name"], "res_multistep")
         self.assertEqual(workflow["124"]["inputs"]["scheduler"], "simple")
         self.assertIn("145", workflow)
-        self.assertNotIn("9160", workflow)
+        self.assertNotIn("9151", workflow)
         self.assertEqual(workflow["145"]["inputs"]["model"], ["127", 0])
-        self.assertEqual(workflow["124"]["inputs"]["model"], ["9151", 0])
-        self.assertEqual(workflow["126"]["inputs"]["model"], ["9151", 0])
+        self.assertEqual(workflow["124"]["inputs"]["model"], ["9160", 0])
+        self.assertEqual(workflow["126"]["inputs"]["model"], ["9160", 0])
         self.assertEqual(metadata["sampler"], "res_multistep")
-        self.assertEqual(metadata["attention"], "sage")
+        self.assertEqual(metadata["attention"], "spark-attn")
         self.assertFalse(metadata["cache_enabled"])
 
     def test_10eros_er_sde_is_selectable(self) -> None:
@@ -703,11 +717,11 @@ class WorkflowTests(unittest.TestCase):
 
     def test_auto_attention_adapts_to_supported_gpu(self) -> None:
         with mock.patch.dict(handler.os.environ, {"ATTENTION_MODE": "auto"}):
-            self.assertEqual(handler._attention_mode("auto", (8, 9)), "sage")
+            self.assertEqual(handler._attention_mode("auto", (8, 9)), "spark-attn")
             self.assertEqual(handler._attention_mode("auto", (10, 0)), "native")
-            self.assertEqual(handler._attention_mode("auto", (12, 0)), "sage")
+            self.assertEqual(handler._attention_mode("auto", (12, 0)), "spark-attn")
             with mock.patch.object(handler, '_sparse_available', return_value=False):
-                self.assertEqual(handler._attention_mode('auto', (8, 9)), 'sage')
+                self.assertEqual(handler._attention_mode('auto', (8, 9)), 'native')
             with mock.patch.object(handler, '_sage_available', return_value=False):
                 self.assertEqual(handler._attention_mode('auto', (8, 9)), 'native')
                 with mock.patch.object(handler, '_sparse_available', return_value=False):
@@ -724,7 +738,7 @@ class WorkflowTests(unittest.TestCase):
         with mock.patch.object(handler, '_gpu_info', return_value=('RTX 4090', (8, 9))):
             graph, metadata = handler.build_preset({'task': 't2v', 'prompt': 'robot', 'clip': handler.BLACKWELL_ENCODER})
         self.assertEqual(metadata['text_encoder'], handler.UNIVERSAL_ENCODER)
-        self.assertEqual(metadata['attention'], 'sage')
+        self.assertEqual(metadata['attention'], 'spark-attn')
         self.assertIn('145', graph)
 
     def test_blackwell_only_encoder_rejected_on_older_gpu(self) -> None:

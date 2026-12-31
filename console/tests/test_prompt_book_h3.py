@@ -153,7 +153,7 @@ class PromptBookH3Tests(unittest.TestCase):
         self.assertEqual(request["ref2va_model"], prompt_book_h3.BETA5_MODEL)
         self.assertFalse(request["rtx_upscale"])
         self.assertTrue(request["latent_upscale"])
-        self.assertEqual(request["attention"], "sage")
+        self.assertEqual(request["attention"], "auto")
         self.assertEqual(request["megapixels"], 0.2)
         self.assertEqual(request["final_megapixels"], 1.0)
         self.assertEqual(request["duration"], 15.0)

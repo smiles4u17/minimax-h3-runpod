@@ -114,10 +114,19 @@ def build_graph(payload, config, info, upload):
     worker._low_vram_worker = lambda *args: config.get('low_vram', True) is not False and 'MiniMaxH3LowVRAM' in info
     worker._effective_beta5_model = lambda requested, *args: requested
     worker._select_encoder = lambda capability, requested='': requested
-    worker._attention_mode = lambda requested, capability: (
-        'sage' if {'MiniMaxH3MemoryEfficientSageAttentionPatch',
-                   'MiniMaxH3MemoryEfficientSolAttentionPatch'} <= set(info)
-        else 'native') if requested == 'auto' else requested
+    def local_attention(requested, capability):
+        if requested not in ('auto', 'spark-attn'):
+            return requested
+        selection = info.get('BlockSparseAttention', {}).get('input', {}).get('required', {}).get('selection') or []
+        options = selection[1].get('options', []) if len(selection) > 1 else []
+        if ('MiniMaxH3MemoryEfficientSageAttentionPatch' in info
+                and any(item.get('key') == 'spark-attn' for item in options)):
+            return 'spark-attn'
+        if requested == 'spark-attn':
+            raise ValueError('Spark-Attn requires ComfyUI 0.48+ and the KJNodes H3 Sage patch')
+        return 'native'
+
+    worker._attention_mode = local_attention
     worker._sparse_available = lambda: True  # ComfyUI validates its own installed kernels.
     # Exact graph enum checks below validate models, including additional LoRAs.
     worker._model_exists = lambda folder, name: True

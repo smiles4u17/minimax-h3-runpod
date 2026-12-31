@@ -147,7 +147,7 @@ def parse_steps(value: Any, default: int) -> int:
     return int(number)
 
 
-ATTENTION_MODES = {"auto", "native", "sage", "sol-attn", "sla", "vsa"}
+ATTENTION_MODES = {"auto", "native", "sage", "spark-attn", "sol-attn", "sla", "vsa"}
 ASPECT_VALUES = {item[2] for item in ASPECTS}
 
 
@@ -546,7 +546,7 @@ def build_prompt_book_h3_request(
     latent = flag(data, "latent_upscale", bool(preset["latent_upscale"])) if "latent_upscale" in data else bool(preset["latent_upscale"])
     rtx = flag(data, "rtx_upscale", False)
     cache_enabled = False
-    attention = parse_sampling(data.get("attention"), ATTENTION_MODES, "sage", "attention")
+    attention = parse_sampling(data.get("attention"), ATTENTION_MODES, "auto", "attention")
     megapixels = parse_number(data.get("megapixels"), float(preset["megapixels"]), 0.2, 2.0, "Low res MP")
     final_megapixels = parse_number(data.get("final_megapixels"), float(preset["final_megapixels"]), 0.2, 2.0, "Latent upscale MP")
     cache_threshold = None

@@ -14,7 +14,7 @@ checks = {
     "comfy/sd.py": ["noncausal_decoder=noncausal"],
     "comfy/ldm/minimax/model.py": ["out[0] = out[0] * denoise_mask", "out[1] = out[1] * audio_denoise_mask", "sample_sigmas"],
     "comfy/model_management.py": ["RAM limited by cgroup"],
-    "comfy_extras/nodes_sparse_attention.py": ['node_id="BlockSparseAttention"', '"sla"', '"sol-attn"', '"vsa"'],
+    "comfy_extras/nodes_sparse_attention.py": ['node_id="BlockSparseAttention"', '"sla"', '"sol-attn"', '"spark-attn"', '"vsa"'],
     "custom_nodes/h3_pdd/pdd_node.py": ['H3PDDAcceleration', 'strict_schedule'],
     "custom_nodes/ComfyUI-H3-PowerLoraStack/h3lora/nodes.py": ['"H3PowerLoraStack": H3PowerLoraStack'],
     "custom_nodes/ComfyUI-sol-attn/minimax.py": ['"MiniMaxH3MemoryEfficientSolAttentionPatch": MiniMaxH3MemoryEfficientSolAttentionPatch'],
@@ -52,7 +52,7 @@ assert 'SAMimateH3MaskedTarget' in module.NODE_CLASS_MAPPINGS, 'SAMimate mask no
 from comfy_extras.nodes_custom_sampler import ManualSigmas, SplitSigmas
 assert ManualSigmas.define_schema().node_id == 'ManualSigmas'
 assert SplitSigmas.define_schema().node_id == 'SplitSigmas'
-for package, version in {"comfy-aimdo": "0.6.0", "comfy-kitchen": "0.2.40", "torch": "2.10.0+cu130", "sageattention": "2.2.0"}.items():
+for package, version in {"comfy-aimdo": "0.6.2", "comfy-kitchen": "0.2.45", "torch": "2.10.0+cu130", "sageattention": "2.2.0"}.items():
     actual = importlib.metadata.version(package)
     assert actual == version, f"Unvalidated {package}: {actual}; expected {version}"
 print("H3 masked, sparse, PDD and cgroup runtime build checks passed")
