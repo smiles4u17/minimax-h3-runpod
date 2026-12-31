@@ -11,6 +11,7 @@ function applyLocalComfySettings(settings){
   for(const key of LOCAL_COMFY_FIELDS)set('local_comfy_'+key,config.models?.[key]||'');
 }
 function syncGenerationTarget(target){
+  globalThis.syncBatchTarget?.(target);
   document.querySelectorAll('[data-generation-target]').forEach(el=>el.value=target);
   for(const id of ['h3_local_target','pb_local_target']){
     const toggle=document.getElementById(id);

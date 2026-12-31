@@ -24,6 +24,18 @@ def patch(source):
     if source.count(before) != 1:
         raise RuntimeError('Pinned MiniMax head chunk dispatch changed')
     source = source.replace(before, before + '\n    if needs_compact_copy(tuple(v.shape), tuple(v.stride())):\n        n = max(n, min(4, self.heads))\n', 1)
+    # The pinned SM89 FP8 path failed the actual startup check on RTX 4090.
+    # Select Sage's Triton kernel before invoking CUDA. A launch fault poisons
+    # the context, so catching the exception and retrying is unsafe.
+    dispatch = """    if _cuda_archs[0] == "sm89":
+        from sageattention import sageattn_qk_int8_pv_fp16_triton
+        q, k, v = qkv
+        qkv.clear()
+        return sageattn_qk_int8_pv_fp16_triton(
+            q.contiguous(), k.contiguous(), v.contiguous(),
+            tensor_layout="NHD", quantization_backend="triton", is_causal=False)
+"""
+    source = source.replace(header + "\n", header + "\n" + dispatch, 1)
     return source
 
 

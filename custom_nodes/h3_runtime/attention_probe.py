@@ -18,6 +18,7 @@ def smoke():
                 q, k, v = (fused[:, :, i] for i in range(3))
                 expected = torch.nn.functional.scaled_dot_product_attention(
                     q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)).transpose(1, 2)
+                torch.cuda.synchronize()  # isolate reference errors from the production dispatch
                 # KJ mean-centers K in-place; compute the reference first.
                 actual = production._sageattn_int8_fp8_nhd([q, k, v], dtype)
                 torch.cuda.synchronize()

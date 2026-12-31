@@ -17,6 +17,7 @@
     <label title="Upscale the latent and run a second sampling pass before decoding."><input type="checkbox" role="switch" id="h3_latent_upscale" checked> Use latent upscale</label>
     <label title="Apply RTX video upscaling to the decoded output."><input type="checkbox" role="switch" id="h3_rtx_upscale" checked> RTX upscale</label>
     <label title="RTX output long edge in pixels. The other edge follows the generation aspect ratio; 1920 gives 1920×1080 for 16:9.">RTX output long edge (px)<input id="h3_rtx_long_edge" type="number" min="256" max="4096" step="8" value="1920"></label>
+    <label title="Export a separate PNG from the final video frames."><input type="checkbox" role="switch" id="h3_save_last_frame" checked> Save final frame as PNG</label>
     <label title="Save stills from the first pass, learned upscale, and pre-RTX output."><input type="checkbox" role="switch" id="h3_diagnostic_frames"> Save first-pass, learned-upscale and pre-RTX diagnostic frames</label>
     <label>FINAL SIZE (MP)<input id="h3_final_megapixels" type="number" min="0.2" max="2" step="0.1" value="1"></label>
     <label>Reference video detail<select id="h3_reference_resolution"><option value="generation">Match first-pass size</option></select></label>
@@ -88,6 +89,7 @@
   for(const id of ['h3_turbo_enabled','h3_latent_upscale','h3_rtx_upscale','h3_use_multi_image'])$(id).onchange=()=>{sync();persistSettingsSoon()};
   for(const field of H3_REFINEMENT_FIELDS)$('h3_'+field).onchange=()=>{sync();persistSettingsSoon()};
   $('h3_reference_resolution').onchange=()=>persistSettingsSoon();
+  $('h3_save_last_frame').onchange=()=>persistSettingsSoon();
   $('h3_diagnostic_frames').onchange=()=>persistSettingsSoon();
   for(const id of ['h3_steps','h3_megapixels','h3_final_megapixels','h3_sampler','h3_scheduler'])$(id).addEventListener('change',()=>sync());
   function group(parent,title,ids,collapsible=true){
@@ -147,7 +149,7 @@
   group(panel,'Upscale models',['h3_latent_upscale_model']);
   group(panel,'Acceleration recipe',[]).id='h3_acceleration_fields';
   group(panel,'Sampling',['h3_steps','h3_sampler','h3_scheduler','h3_shift_video','h3_shift_audio','h3_seed','h3_seed_random']);
-  group(panel,'Upscale & refinement',['h3_latent_upscale','h3_rtx_upscale','h3_rtx_long_edge','h3_final_megapixels',...H3_REFINEMENT_FIELDS.map(field=>'h3_'+field),'h3_diagnostic_frames']);
+  group(panel,'Upscale & refinement',['h3_latent_upscale','h3_rtx_upscale','h3_rtx_long_edge','h3_final_megapixels',...H3_REFINEMENT_FIELDS.map(field=>'h3_'+field),'h3_save_last_frame','h3_diagnostic_frames']);
   const sparse=$('h3_sparse_tau').closest('details');
   const performance=group(runtimeBody,'Performance',['h3_attention']);
   const contextFields=group(runtimeBody,'Context Windows',['h3_context_windows',...Object.keys(H3_CONTEXT_FIELDS).map(key=>'h3_'+key)]);
@@ -204,12 +206,14 @@
   window.h3Settings=()=>{const legacy=original();const settings={...legacy,legacy_inputs:{first_frame_path:legacy.first_frame_path,last_frame_path:legacy.last_frame_path,reference_paths:legacy.reference_paths,reference_subjects:legacy.reference_subjects},workflow_variant:variant(),use_multi_image:chk('h3_use_multi_image'),use_larry:chk('h3_use_larry'),latent_upscale:chk('h3_latent_upscale'),rtx_upscale:chk('h3_rtx_upscale'),rtx_long_edge:Number(val('h3_rtx_long_edge')||1920),final_megapixels:Number(val('h3_final_megapixels')),...h3RefinementSettings('h3'),latent_upscale_model:val('h3_latent_upscale_model'),latent_upscale_precision:'auto',photo_paths:Array.from({length:variant()==='ref2v_20260920'&&!chk('h3_use_multi_image')?9:4},(_,i)=>val('h3_photo'+(i+1)).trim()),keyframe_positions:Array.from({length:4},(_,i)=>val('h3_keyframe'+(i+1)).trim())};
     if(isNew()){settings.task=settings.workflow_variant==='fflf_20260920'?'fl2v':'r2v';settings.first_frame_path=settings.use_multi_image?settings.photo_paths.find(Boolean)||'':settings.photo_paths[0];settings.last_frame_path=settings.photo_paths[1];settings.reference_paths=settings.photo_paths.filter(Boolean);settings.turbo_enabled=!!chk('h3_turbo_enabled');settings.sampling_preset='custom';settings.pdd_enabled=false;settings.turbo_family=settings.use_larry?'larry':'lightx2v'}
     settings.reference_resolution=val('h3_reference_resolution')||'generation';
+    settings.save_last_frame=chk('h3_save_last_frame');
     settings.diagnostic_frames=chk('h3_diagnostic_frames');
     return settings;
   };
   const apply=applyH3Settings;
   window.applyH3Settings=(h3={},storage={})=>{
     apply({...h3,...(h3.legacy_inputs||{})},storage);
+    setChk('h3_save_last_frame',h3.save_last_frame??(h3.workflow_variant!=='legacy'&&h3.task!=='t2v'));
     setChk('h3_diagnostic_frames',h3.diagnostic_frames===true);
     set('h3_reference_resolution',h3.reference_resolution||'generation');
     if(h3.latent_upscale_model&&!Array.from($('h3_latent_upscale_model').options).some(o=>o.value===h3.latent_upscale_model)){

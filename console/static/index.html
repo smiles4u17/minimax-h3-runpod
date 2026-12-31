@@ -577,6 +577,7 @@
             <label>Reference video detail<select id="pb_reference_resolution"><option value="generation">Match first-pass size</option></select></label>
             <label class="h3Switch"><input id="pb_rtx_upscale" type="checkbox" role="switch"> Use RTX video upscale</label>
             <label title="The other edge follows the generation aspect ratio; 1920 gives 1920×1080 for 16:9.">RTX output long edge (px)<input id="pb_rtx_long_edge" type="number" min="256" max="4096" step="8" value="1920"></label>
+            <label class="h3Switch"><input id="pb_save_last_frame" type="checkbox" role="switch" checked> Save final frame as PNG</label>
             <label class="h3Switch"><input id="pb_diagnostic_frames" type="checkbox" role="switch"> Save first-pass and pre-RTX diagnostic frames</label>
           </div>
         </div>
@@ -667,19 +668,19 @@
   </div>
   <pre id="log"></pre>
 </section>
-<script src="/static/local_comfy.js?v=3"></script>
+<script src="/static/local_comfy.js?v=4"></script>
 <script src="/static/h3_power_loras.js?v=2"></script>
 <script src="/static/h3_refmods.js?v=3"></script>
 <script src="/static/app.js?v=16.48"></script>
-<script src="/static/prompt_book.js?v=16.49"></script>
+<script src="/static/prompt_book.js?v=16.49-clean"></script>
 <script src="/static/h3_attention_profiles.js?v=16.39-spark"></script>
 <script src="/static/dashboard.js?v=16.45"></script>
 <script src="/static/h3_job.js?v=16.01"></script>
-<script src="/static/h3_variants.js?v=16.46-spark"></script>
+<script src="/static/h3_variants.js?v=16.46-spark-clean"></script>
 <script src="/static/h3_media_sections.js?v=16.26"></script>
 <script src="/static/workspace.js?v=16.46"></script>
 <script src="/static/monitor_jobs.js?v=16.31"></script>
-<script src="/static/runpod_batch.js?v=16.40"></script>
+<script src="/static/runpod_batch.js?v=16.76"></script>
 <script>for(const id of ['h3_fl2va_model','h3_ref2va_model','h3_megapixels','h3_attention'])document.getElementById(id)?.addEventListener('change',updateH3QualityNotice);</script>
 <script src="/static/grok_enhancer.js?v=16.19"></script>
 <script src="/static/h3_acceleration.js?v=16.42"></script>

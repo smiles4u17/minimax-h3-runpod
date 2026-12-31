@@ -5560,6 +5560,7 @@ async def run_h3(data: dict[str, Any]):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     payload.update(variant_options)
+    payload["save_last_frame"] = as_bool(data.get("save_last_frame"), new_variant)
     payload["diagnostic_frames"] = as_bool(data.get("diagnostic_frames"), False)
     if new_variant:
         payload['task'] = task + '_20260920'
@@ -5740,7 +5741,7 @@ async def run_h3(data: dict[str, Any]):
             "audio_vae", "clip_projection", "turbo_enabled", "turbo_family", "turbo_lora", "turbo_strength",
             "loras", "power_loras", "power_lora_balance", "power_lora_quantized", "power_lora_adaln", "refmods", "first_frame", "last_frame", "references", "reference_videos", "reference_video_audio", "passthrough_video_audio", "reference_video_settings", "reference_audios", "audio",
             "use_reference_audio_as_output", "output_video_audio", "mute_output_audio", "output_upload_urls", "workflow", "output_layout", "masked_edit",
-            "workflow_variant", "output_mode", "photos", "keyframe_positions", "use_multi_image", "latent_upscale", "rtx_upscale", "rtx_long_edge", "use_larry", "final_megapixels", "second_pass_sigma", "second_pass_schedule", "second_pass_scheduler", "second_pass_steps", "second_pass_denoise", "pass1_split", "pass1_split_enabled", "refine_enabled", "refine_steps", "refine_start_sigma", "refine_sigmas", "latent_upscale_model", "latent_upscale_precision", "diagnostic_frames",
+            "workflow_variant", "output_mode", "photos", "keyframe_positions", "use_multi_image", "latent_upscale", "rtx_upscale", "rtx_long_edge", "use_larry", "final_megapixels", "second_pass_sigma", "second_pass_schedule", "second_pass_scheduler", "second_pass_steps", "second_pass_denoise", "pass1_split", "pass1_split_enabled", "refine_enabled", "refine_steps", "refine_start_sigma", "refine_sigmas", "latent_upscale_model", "latent_upscale_precision", "save_last_frame", "diagnostic_frames",
         }
         conflicts = sorted(protected.intersection(advanced))
         if conflicts:
@@ -5979,10 +5980,10 @@ def list_batches():
 
 
 @app.post('/api/batches/{identity}/start')
-def start_batch(identity: str):
+def start_batch(identity: str, expected_count: int | None = None):
     row, s = batch_context(identity)
     try:
-        return BATCH_QUEUE.start(identity, s['runpod_api_key'])
+        return BATCH_QUEUE.start(identity, s['runpod_api_key'], expected_count)
     except (ValueError, requests.RequestException) as exc:
         raise HTTPException(502, f'Batch start failed: {exc}. Draft is retained; check RunPod Bulk Requests before retrying.') from exc
 

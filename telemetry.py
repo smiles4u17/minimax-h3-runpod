@@ -23,7 +23,7 @@ def is_oom(text):
 
 def fatal_comfy_error(text):
     lowered = str(text).lower()
-    if any(x in lowered for x in ('fatal python error:', "terminate called after throwing", 'cuda error: invalid argument', 'cuda error: illegal memory access', 'cuda error: device-side assert')):
+    if any(x in lowered for x in ('runtimeerror: event loop is closed', 'cuda error: unspecified launch failure', 'fatal python error:', "terminate called after throwing", 'cuda error: invalid argument', 'cuda error: illegal memory access', 'cuda error: device-side assert')):
         return 'ComfyUI fatal CUDA/process error: ' + redact(text)
     return None
 

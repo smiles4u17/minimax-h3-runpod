@@ -175,6 +175,40 @@ class VariantTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'precision'):
             self.build(latent_upscale_precision='fp8')
 
+    def test_headless_submission_and_closed_loop_no_replay(self):
+        response = mock.Mock(status_code=500, text="Internal Server Error")
+        with mock.patch.object(handler.requests, 'post', return_value=response) as send:
+            with self.assertRaises(handler.ComfySubmissionFailure):
+                handler._submit({"demo": {}}, 'client')
+        send.assert_called_once()
+        self.assertEqual(send.call_args.kwargs['json']['extra_data'], {'preview_method':'none'})
+
+    def test_keyframes_stage_each_slot_once_in_both_variants(self):
+        for variant, task in (("fflf_20260920", "fl2v"), ("ref2v_20260920", "r2v")):
+            with mock.patch.object(handler, "_materialize_asset", return_value="fixture.png") as stage:
+                graph, _ = handler.build_preset(dict(task=task, workflow_variant=variant,
+                    prompt="A toy robot", steps=8, sampler="euler", turbo_enabled=False,
+                    photos=[asset("one.png"), asset("two.png")], use_multi_image=True,
+                    keyframe_positions=["0%", "100%"]))
+                self.assertEqual(stage.call_count, 2)
+                self.assertEqual([k for k,n in graph.items() if n["class_type"] == "LoadImage"], ["9401","9402"])
+                self.assertEqual(graph["9305"]["inputs"]["image_1"], ["9401",0])
+
+    def test_optional_stills_and_audio_reachability(self):
+        for mute, passthrough in [(True,False),(False,True),(False,False)]:
+            graph, _ = self.build("ref2v_20260920", save_last_frame=False,
+                mute_output_audio=mute, reference_videos=[asset("clip.mp4")],
+                reference_video_audio=[False], passthrough_video_audio=[passthrough])
+            self.assertNotIn("9312", graph)
+            self.assertNotIn("9311", graph)
+            self.assertEqual("121" in graph, not mute and not passthrough)
+            self.assertEqual("audio" in graph["130"]["inputs"], not mute)
+            self.assertEqual(sum(n["class_type"] == "VAEDecode" for n in graph.values()), 1)
+            self.assertFalse(any("Preview" in n["class_type"] for n in graph.values()))
+        graph, _ = self.build(save_last_frame=False, diagnostic_frames=True)
+        self.assertTrue({"9322","9324","9327"} <= graph.keys())
+        self.assertNotIn("9312", graph)
+
     def test_all_sigma_choices_and_final_outputs(self):
         for variant in ('fflf_20260920','ref2v_20260920'):
             for choice in (1,2,3,4):
@@ -312,8 +346,8 @@ class VariantTests(unittest.TestCase):
         common = {'prompt': 'A toy robot', 'steps': 8, 'turbo_enabled': False,
                   'pass1_split_enabled': True, 'pass1_split': 5, 'second_pass_sigma': 4}
         text_graph, _ = handler.build_preset({**common, 'task': 't2v', 'latent_upscale': True})
-        self.assertEqual(text_graph['9305']['inputs']['width'], ['9302', 0])
-        self.assertNotIn('first_frame', text_graph['9305']['inputs'])
+        self.assertNotIn('9305', text_graph)
+        self.assertEqual(text_graph['9306']['inputs']['conditioning'], ['182', 0])
         masked_graph, _ = handler.build_preset({
             **common, 'task': 'r2v_masked', 'refine_enabled': True,
             'references': [asset('robot.png')],

@@ -76,12 +76,14 @@ class BatchQueue:
                 row['status'] = status
                 self._save(rows)
 
-    def start(self, identity, key):
+    def start(self, identity, key, expected_count=None):
         with self.lock:
             rows = self._load()
             row = next((r for r in rows if r['id'] == identity), None)
             if row is None:
                 raise ValueError('Unknown local batch')
+            if expected_count is not None and len(row['requests']) != expected_count:
+                raise ValueError('Batch changed on another device. Refresh and review its new request count.')
             if row['status'] in {'CANCELLED', 'COMPLETED', 'FAILED'}:
                 raise ValueError('Batch already finished')
             if not row.get('remote_id'):

@@ -82,7 +82,11 @@ def apply_variant(graph, payload, materialize, model_name):
         # still need rebuilding at the refinement resolution.
         reuse_references = graph[conditioning]['class_type'] == 'MiniMaxH3ReferenceToVideo'
         second_conditioning = [conditioning, 0]
-        if upscale and not reuse_references:
+        # Without keyframes the only conditioning is the text encoding.
+        # The pass-two latent comes from the upscaler, not the empty AV canvas.
+        text_only = (graph[conditioning]['class_type'] == 'MiniMaxH3ImageToVideo'
+                     and not {'first_frame', 'last_frame'}.intersection(graph[conditioning]['inputs']))
+        if upscale and not (reuse_references or text_only):
             graph['9305'] = copy.deepcopy(graph[conditioning])
             graph['9305']['inputs'].update(width=['9302',0], height=['9302',1])
             second_conditioning = ['9305', 0]
@@ -134,7 +138,7 @@ def apply_variant(graph, payload, materialize, model_name):
         images = add('9310','RTXVideoSuperResolution',images=images,resize_type='target dimensions',
             **{'resize_type.width':width,'resize_type.height':height},quality='ULTRA')
     graph['130']['inputs']['images'] = images
-    if not legacy:
+    if payload.get('save_last_frame', not legacy) is True:
         last = add('9311','ImageFromBatch',image=images,batch_index=-1,length=1)
         add('9312','SaveImage',images=last,filename_prefix='Last_Frame/H3')
     if payload.get('diagnostic_frames') is True:

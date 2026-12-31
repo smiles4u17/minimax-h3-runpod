@@ -681,6 +681,7 @@ def build_prompt_book_h3_request(
         "second_pass_scheduler": data.get("second_pass_scheduler") or "linear_quadratic",
         "second_pass_steps": data.get("second_pass_steps", 3),
         "second_pass_denoise": data.get("second_pass_denoise", .3),
+        "save_last_frame": flag(data, "save_last_frame", True),
         "diagnostic_frames": flag(data, "diagnostic_frames", False),
         "reference_resolution": data.get('reference_resolution', 'generation'),
         "megapixels": megapixels,
@@ -719,7 +720,7 @@ def build_prompt_book_h3_request(
         "second_pass_scheduler", "second_pass_steps", "second_pass_denoise",
         "context_windows", "video_decoder", "latent_upscale_model", "latent_upscale_precision",
         "cache_enabled", "cache_threshold", "attention", "seed_random",
-        "diagnostic_frames", "ref2va_model", "reference_resolution",
+        "save_last_frame", "diagnostic_frames", "ref2va_model", "reference_resolution",
     ) if key in data}
     if inherited is not None:
         if not isinstance(inherited, dict):

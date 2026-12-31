@@ -86,6 +86,9 @@ TASKS = {
 }
 
 
+class ComfySubmissionFailure(RuntimeError):
+    """The HTTP server answered, but the prompt worker may have stopped."""
+
 class InputError(ValueError):
     pass
 
@@ -996,6 +999,11 @@ def build_preset(payload: dict[str, Any], variant_builder=None) -> tuple[dict[st
             workflow["182"]["inputs"].pop(key, None)
         for node in ("139", "233", "902", "903"):
             workflow.pop(node, None)
+    elif options['workflow_variant'] != 'legacy' and options.get('use_multi_image'):
+        # H3Keyframes owns the selected photo slots. Do not stage copies as
+        # first/last frames or Ref2V images before replacing the conditioner.
+        if payload.get('reference_videos') or payload.get('reference_audios') or payload.get('audio'):
+            raise InputError("Percentage keyframes cannot be combined with video/audio references; disable Use Multi IMG")
     elif task == "fl2v":
         _patch_fl2v(workflow, payload)
     else:
@@ -1015,16 +1023,35 @@ def build_preset(payload: dict[str, Any], variant_builder=None) -> tuple[dict[st
     metadata.update(options)
     metadata['video_decoder_model'] = workflow['119']['inputs']['vae_name']
     metadata["task"] = requested_task
-    return workflow, metadata
+    # Only generated presets have a known set of output roots. Preserve user
+    # supplied API graphs, including custom output classes, verbatim.
+    keep = set()
+    pending = [k for k, n in workflow.items() if n["class_type"] in {"SaveVideo", "SaveImage"}]
+    while pending:
+        key = pending.pop()
+        if key in keep:
+            continue
+        keep.add(key)
+        for link in workflow[key]["inputs"].values():
+            if isinstance(link, list) and len(link) == 2 and isinstance(link[0], str) and isinstance(link[1], int):
+                if link[0] not in workflow:
+                    raise InputError(f"Missing node {link[0]} referenced by {key}")
+                pending.append(link[0])
+    return {k: n for k, n in workflow.items() if k in keep}, metadata
 
 
 def _submit(workflow: dict[str, Any], client_id: str | None = None) -> str:
-    request_body = {"prompt": workflow, "client_id": client_id or uuid.uuid4().hex}
+    request_body = {"prompt": workflow, "client_id": client_id or uuid.uuid4().hex,
+                    "extra_data": {"preview_method": "none"}}
     try:
         response = requests.post(f"{COMFY_URL}/prompt", json=request_body, timeout=60)
     except requests.ConnectionError:
         _ensure_comfy_ready()
         response = requests.post(f"{COMFY_URL}/prompt", json=request_body, timeout=60)
+    if response.status_code >= 500:
+        # A dead ComfyUI event loop can still serve /system_stats. Do not
+        # replay the POST, since the queue may already contain the prompt.
+        raise ComfySubmissionFailure(f"ComfyUI submission failed: {response.status_code} {response.text[:4000]}")
     if response.status_code >= 400:
         raise RuntimeError(f"ComfyUI rejected the workflow: {response.text[:4000]}")
     body = response.json()
@@ -1303,7 +1330,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         # A failed CUDA/Comfy process must not poison the next queued request.
         # A read timeout means Comfy accepted the connection and is busy sampling.
         fatal = bool(monitor and monitor.state.get('fatal_process_error'))
-        refresh = fatal or oom or isinstance(exc, TimeoutError) or (not stalled and not _comfy_ready())
+        refresh = fatal or oom or isinstance(exc, (TimeoutError, ComfySubmissionFailure)) or (not stalled and not _comfy_ready())
         if monitor:
             monitor.stage('failed', error=str(exc)[:2000], oom=oom, refresh_worker=refresh)
         return {"error": str(exc), "error_type": 'out_of_memory' if oom else type(exc).__name__,

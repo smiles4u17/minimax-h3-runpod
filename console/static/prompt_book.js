@@ -4,7 +4,7 @@ const PB_GENERATION_STORE = 'prompt-book-h3-generation-v1';
 const PB_DEFAULT_MODEL = '10Eros_Max_h3_TURBO-hybrid_beta5.safetensors';
 const PB_DEFAULT_ENCODER = 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors';
 const PB_DEFAULT_AUDIO_VAE = 'minimax_h3_audio_vae_fp32.safetensors';
-const PB_GENERATION_FIELDS = ['context_windows', 'context_length', 'context_overlap', 'context_fuse_method', 'context_freenoise', 'context_split_conds', 'aspect_ratio', 'model', 'text_encoder', 'audio_vae', 'sampler', 'scheduler', 'shift_video', 'shift_audio', 'steps', ...H3_REFINEMENT_FIELDS, 'megapixels', 'latent_upscale', 'latent_upscale_model', 'final_megapixels', 'rtx_upscale', 'rtx_long_edge', 'diagnostic_frames', 'seed_random', 'seed', 'attention', 'attention_profile', 'cache_enabled', 'cache_threshold', 'reference_resolution', 'acceleration_recipe', 'scene_audio_mode'];
+const PB_GENERATION_FIELDS = ['context_windows', 'context_length', 'context_overlap', 'context_fuse_method', 'context_freenoise', 'context_split_conds', 'aspect_ratio', 'model', 'text_encoder', 'audio_vae', 'sampler', 'scheduler', 'shift_video', 'shift_audio', 'steps', ...H3_REFINEMENT_FIELDS, 'megapixels', 'latent_upscale', 'latent_upscale_model', 'final_megapixels', 'rtx_upscale', 'rtx_long_edge', 'save_last_frame', 'diagnostic_frames', 'seed_random', 'seed', 'attention', 'attention_profile', 'cache_enabled', 'cache_threshold', 'reference_resolution', 'acceleration_recipe', 'scene_audio_mode'];
 
 function pbEsc(value) {
   return String(value || '').replace(/[&<>"']/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
@@ -705,6 +705,7 @@ function pbGenerationSettings() {
     rtx_upscale: pbChecked('pb_rtx_upscale'),
     rtx_long_edge: $('pb_rtx_long_edge') ? pbGenerationNumber('pb_rtx_long_edge', 'RTX output long edge', 256, 4096, true) : 1920,
     reference_resolution: val('pb_reference_resolution') || 'generation',
+    save_last_frame: pbChecked('pb_save_last_frame'),
     diagnostic_frames: pbChecked('pb_diagnostic_frames'),
     seed_random: random,
     seed: random ? -1 : pbGenerationNumber('pb_seed', 'Seed', 0, Number.MAX_SAFE_INTEGER, true),

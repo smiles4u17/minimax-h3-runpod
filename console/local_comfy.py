@@ -228,7 +228,7 @@ class LocalComfy:
         row = {'url': url, 'prompt_id': None, 'status': 'SUBMITTING', 'metadata': meta, 'saved': []}
         with self.lock:
             self._save(job, row)
-        result = request(url, 'POST', '/prompt', json={'prompt': graph, 'client_id': job}).json()
+        result = request(url, 'POST', '/prompt', json={'prompt': graph, 'client_id': job, 'extra_data': {'preview_method': 'none'}}).json()
         if not result.get('prompt_id') or result.get('node_errors'):
             raise ValueError('Local ComfyUI rejected workflow: ' + json.dumps(result)[:3000])
         row.update(prompt_id=result['prompt_id'], status='IN_QUEUE')
